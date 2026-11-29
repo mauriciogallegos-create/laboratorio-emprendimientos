@@ -144,6 +144,8 @@
   };
 
   var listeners = [];
+  var lastFirestoreSyncTs = 0;
+  var currentTripId = null;
 
   function emitChange() {
     var snapshot = getSnapshot();
@@ -168,6 +170,29 @@
           payload: snapshot
         });
         bc.close();
+      }
+    } catch (e) {}
+
+    // Sincronizar con Firestore si Firebase está configurado y listo
+    try {
+      if (global.ViaSeguraFirebase && global.ViaSeguraFirebase.isReady()) {
+        var nowSync = Date.now();
+        if (snapshot.active && snapshot.lastPos && (nowSync - lastFirestoreSyncTs >= 5000)) {
+          lastFirestoreSyncTs = nowSync;
+          var studentId = (snapshot.student && snapshot.student.id) || 'EST-001';
+          global.ViaSeguraFirebase.updateLiveLocation(studentId, {
+            studentId: studentId,
+            studentName: (snapshot.student && snapshot.student.name) || 'Estudiante',
+            lat: snapshot.lastPos.lat,
+            lng: snapshot.lastPos.lng,
+            accuracyM: snapshot.lastPos.acc || null,
+            semaforo: snapshot.semaforo.color,
+            deviationM: snapshot.semaforo.deviationM,
+            remainingM: snapshot.semaforo.remainingM,
+            tripId: currentTripId,
+            ts: nowSync
+          });
+        }
       }
     } catch (e) {}
 
@@ -260,6 +285,21 @@
       updatedAt: formatLimaTime(Date.now())
     };
 
+    currentTripId = 'trip_' + Date.now();
+    try {
+      if (global.ViaSeguraFirebase && global.ViaSeguraFirebase.isReady()) {
+        global.ViaSeguraFirebase.saveTrip({
+          id: currentTripId,
+          studentId: State.student.id || 'EST-001',
+          studentName: State.student.name || 'Estudiante',
+          school: State.student.school || '',
+          direction: State.direction,
+          status: 'active',
+          startedAt: State.startedAt
+        });
+      }
+    } catch (e) {}
+
     startSignalMonitor();
     emitChange();
     return getSnapshot();
@@ -281,7 +321,19 @@
       accuracyM: null,
       updatedAt: formatLimaTime(Date.now())
     };
+    try {
+      if (currentTripId && global.ViaSeguraFirebase && global.ViaSeguraFirebase.isReady()) {
+        global.ViaSeguraFirebase.saveTrip({
+          id: currentTripId,
+          status: 'completed',
+          endedAt: Date.now(),
+          endReason: reasonText || 'Finalizado'
+        });
+      }
+    } catch (e) {}
+    currentTripId = null;
     emitChange();
+    return getSnapshot();
   }
 
   function triggerSOS(source) {
@@ -290,6 +342,21 @@
     State.semaforo.label = 'EMERGENCIA SOS ACTIVA';
     State.semaforo.reason = 'Botón SOS activado (' + (source || 'App') + ') · Máxima prioridad';
     State.semaforo.updatedAt = formatLimaTime(Date.now());
+    try {
+      if (global.ViaSeguraFirebase && global.ViaSeguraFirebase.isReady()) {
+        global.ViaSeguraFirebase.saveAlert({
+          type: 'SOS',
+          source: source || 'App',
+          studentId: (State.student && State.student.id) || 'EST-001',
+          studentName: (State.student && State.student.name) || 'Estudiante',
+          tripId: currentTripId,
+          lat: State.lastPos ? State.lastPos.lat : null,
+          lng: State.lastPos ? State.lastPos.lng : null,
+          status: 'open',
+          ts: Date.now()
+        });
+      }
+    } catch (e) {}
     emitChange();
   }
 

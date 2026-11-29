@@ -1223,6 +1223,7 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 </script>
 <script src="js/jsQR.js"></script>
+<script src="js/firebase-config.js"></script>
 <script src="js/firebase-adapter.js"></script>
 <script src="js/institutions-data.js"></script>
     <script src="js/school-photos-data.js"></script>
@@ -1744,6 +1745,12 @@ document.addEventListener('DOMContentLoaded', function () {
       };
       // Guardar localmente
       try { localStorage.setItem('vs_incident', JSON.stringify(data)); } catch(e){}
+      // Guardar en Firestore si está configurado
+      try {
+        if (window.ViaSeguraFirebase && window.ViaSeguraFirebase.isReady()) {
+          window.ViaSeguraFirebase.saveIncident(data);
+        }
+      } catch(e){}
       // BroadcastChannel → panel web
       try {
         if (window.BroadcastChannel) {
@@ -2051,6 +2058,28 @@ document.addEventListener('DOMContentLoaded', function () {
       });
     } catch (e) {}
   }
+
+  function attachPadreFirestoreListener() {
+    if (!window.ViaSeguraFirebase || !window.ViaSeguraFirebase.isReady()) return;
+    window.ViaSeguraFirebase.listenLiveLocation('EST-001', function (loc) {
+      if (!loc || typeof loc.lat !== 'number' || typeof loc.lng !== 'number') return;
+      renderPadreRemote({
+        active: true,
+        lastPos: { lat: loc.lat, lng: loc.lng, acc: loc.accuracyM || null },
+        lastUpdateTs: loc.ts || Date.now(),
+        semaforo: {
+          color: loc.semaforo || 'gris',
+          label: loc.semaforo === 'rojo' ? 'ALERTA ACTIVA' : loc.semaforo === 'amarillo' ? 'PRECAUCIÓN' : loc.semaforo === 'verde' ? 'EN RUTA SEGURA' : 'SIN DATOS',
+          reason: 'Telemetría en vivo desde Firestore',
+          deviationM: loc.deviationM !== undefined ? loc.deviationM : null,
+          remainingM: loc.remainingM !== undefined ? loc.remainingM : null,
+          accuracyM: loc.accuracyM || null
+        }
+      });
+    });
+  }
+  window.addEventListener('viasegura:firebase-ready', attachPadreFirestoreListener);
+  attachPadreFirestoreListener();
 
   var padreMapEl = document.getElementById('padre-map');
   if (padreMapEl && window.IntersectionObserver) {
