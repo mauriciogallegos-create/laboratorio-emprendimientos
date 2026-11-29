@@ -223,7 +223,8 @@
       startedAt: State.startedAt,
       elapsedMin: State.startedAt ? Math.max(0, Math.floor((Date.now() - State.startedAt) / 60000)) : 0,
       sosActive: State.sosActive,
-      semaforo: Object.assign({}, State.semaforo)
+      semaforo: Object.assign({}, State.semaforo),
+      mlRisk: global.ViaSeguraRiskEngine ? global.ViaSeguraRiskEngine.getLastAssessment() : null
     };
   }
 
@@ -300,6 +301,9 @@
       }
     } catch (e) {}
 
+    if (global.ViaSeguraRiskEngine) {
+      global.ViaSeguraRiskEngine.reset();
+    }
     startSignalMonitor();
     emitChange();
     return getSnapshot();
@@ -328,6 +332,16 @@
           status: 'completed',
           endedAt: Date.now(),
           endReason: reasonText || 'Finalizado'
+        });
+      }
+    } catch (e) {}
+    try {
+      if (global.ViaSeguraRiskEngine && State.trail.length > 0) {
+        var sumSpd = 0;
+        State.trail.forEach(function (pt) { sumSpd += (pt.speed || 0); });
+        global.ViaSeguraRiskEngine.recordTripSummary({
+          avgSpeedMs: sumSpd / State.trail.length,
+          maxDeviationM: State.semaforo.deviationM || 0
         });
       }
     } catch (e) {}
@@ -435,6 +449,18 @@
     State.semaforo.etaMin = etaMin;
     State.semaforo.accuracyM = acc;
     State.semaforo.updatedAt = formatLimaTime(now);
+
+    if (global.ViaSeguraRiskEngine) {
+      global.ViaSeguraRiskEngine.evaluate({
+        lat: lat,
+        lng: lng,
+        speedMs: speedMs,
+        deviationM: devM,
+        remainingM: remM,
+        nearSafePoint: remM <= 60,
+        ts: now
+      });
+    }
 
     // Prioridad máxima: si hay SOS activo, no sobrescribir rojo
     if (State.sosActive) {

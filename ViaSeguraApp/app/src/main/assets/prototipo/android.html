@@ -465,6 +465,15 @@ body.dark .leaflet-control-attribution { background:rgba(15,23,42,.78) !importan
           <div class="route-info-item"><div class="route-info-value" data-gps-elapsed>0 min</div><div class="route-info-label">Transcurrido</div></div>
           <div class="route-info-item"><div class="route-info-value" style="color:var(--success);" data-gps-status>Normal</div><div class="route-info-label">Estado</div></div>
         </div>
+
+        <!-- Smart Risk Engine (ML Experimental) -->
+        <div id="vs-ml-risk-card" style="background:var(--surface); border:1px solid var(--border); border-left:4px solid #0F2A4A; border-radius:10px; padding:10px 12px; margin-top:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <span style="font-size:11px; font-weight:700; color:#0F2A4A;">Evaluación experimental por Machine Learning</span>
+            <span id="vs-ml-risk-badge" class="chip chip-neutral" style="font-size:11px;">Riesgo: 0.00 (Bajo)</span>
+          </div>
+          <div id="vs-ml-risk-reason" style="font-size:11px; color:var(--text-muted); margin-top:4px;">Sin anomalías detectadas en el desplazamiento</div>
+        </div>
         
         <div style="display:flex; gap:10px; margin-bottom:16px; margin-top:16px;">
           <button class="btn btn-primary" style="flex:1; padding:12px;" id="recorrido-finalizar-btn" onclick="vsEndJourney()">■ FINALIZAR RECORRIDO</button>
@@ -981,6 +990,15 @@ body.dark .leaflet-control-attribution { background:rgba(15,23,42,.78) !importan
           <div class="route-info-item"><div class="route-info-value" data-gps-elapsed>0 min</div><div class="route-info-label">Transcurrido</div></div>
           <div class="route-info-item"><div class="route-info-value" style="color:var(--success);" data-gps-status>Normal</div><div class="route-info-label">Estado</div></div>
         </div>
+
+        <!-- Smart Risk Engine (ML Experimental) -->
+        <div id="vs-ml-risk-card" style="background:var(--surface); border:1px solid var(--border); border-left:4px solid #0F2A4A; border-radius:10px; padding:10px 12px; margin-top:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <span style="font-size:11px; font-weight:700; color:#0F2A4A;">Evaluación experimental por Machine Learning</span>
+            <span id="vs-ml-risk-badge" class="chip chip-neutral" style="font-size:11px;">Riesgo: 0.00 (Bajo)</span>
+          </div>
+          <div id="vs-ml-risk-reason" style="font-size:11px; color:var(--text-muted); margin-top:4px;">Sin anomalías detectadas en el desplazamiento</div>
+        </div>
         <p class="body-sm" style="margin-bottom:12px; text-align:center;" data-gps-lastupdate>Buscando ubicación en vivo…</p>
         <div style="display:flex; gap:10px; margin-bottom:24px;">
           <button class="btn btn-danger" style="flex:1;">🚨 EMERGENCIA</button>
@@ -1231,6 +1249,7 @@ document.addEventListener('DOMContentLoaded', function () {
 <script src="js/safe-points-data.js"></script>
 <script src="js/poi-photos-data.js"></script>
 <script src="js/mqtt.min.js"></script>
+<script src="js/viasegura-risk-engine.js"></script>
 <script src="js/viasegura-tracking.js"></script>
 <script src="js/viasegura-mqtt.js"></script>
 <script src="js/app.js"></script>
@@ -1973,6 +1992,20 @@ document.addEventListener('DOMContentLoaded', function () {
     if (elapsedEl) elapsedEl.textContent = snap.elapsedMin + ' min';
     var statusEl = document.querySelector('[data-gps-status]');
     if (statusEl) statusEl.textContent = sem.etaMin ? ('ETA ' + sem.etaMin + ' min') : sem.label;
+
+    // 5. Smart Risk Engine (ML Experimental)
+    if (snap.mlRisk) {
+      var mlBadge = document.getElementById('vs-ml-risk-badge');
+      var mlReason = document.getElementById('vs-ml-risk-reason');
+      if (mlBadge) {
+        var lvlLabel = snap.mlRisk.level === 'alto' ? 'Alto' : snap.mlRisk.level === 'moderado' ? 'Moderado' : 'Bajo';
+        mlBadge.textContent = 'Riesgo: ' + Number(snap.mlRisk.score || 0).toFixed(2) + ' (' + lvlLabel + ')';
+        mlBadge.className = 'chip ' + (snap.mlRisk.level === 'alto' ? 'chip-red' : snap.mlRisk.level === 'moderado' ? 'chip-amber' : 'chip-green');
+      }
+      if (mlReason && snap.mlRisk.reasons && snap.mlRisk.reasons.length) {
+        mlReason.textContent = snap.mlRisk.reasons[0];
+      }
+    }
   }
 
   /* ── Mapa remoto y telemetría para Apoderado (#padre) ── */

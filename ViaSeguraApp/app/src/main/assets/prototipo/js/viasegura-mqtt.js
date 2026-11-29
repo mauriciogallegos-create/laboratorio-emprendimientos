@@ -245,11 +245,12 @@
 
     State.client.on('connect', function () {
       State.connected = true;
-      onStatus && onStatus('ok', '✅ Conectado al VPS · ' + CFG.host);
+      onStatus && onStatus('ok', 'Broker MQTT conectado (' + CFG.host + ') · Esperando ESP32...');
       // Suscribirse a todos los topics del ESP32
       State.client.subscribe('viasegura/#');
       State.client.publish(CFG.topics.estado, 'APP_ONLINE');
       iniciarGPSMQTT();
+      iniciarHeartbeatMonitor();
       actualizarBotonesUI(true);
     });
 
@@ -278,10 +279,43 @@
 
   function desconectar() {
     detenerGPSMQTT();
+    if (State.hbTimer) { clearInterval(State.hbTimer); State.hbTimer = null; }
+    State.esp32Online = false;
+    State.lastEsp32HeartbeatTs = 0;
     if (State.client) { State.client.end(true); State.client = null; }
     State.connected = false;
+    actualizarEstadoEsp32UI(false, 'Desconectado');
     actualizarSemaforoUI('gris', 0, 'Sin conexión');
     actualizarBotonesUI(false);
+  }
+
+  function actualizarEstadoEsp32UI(online, label) {
+    var chip = document.getElementById('esp32-status');
+    if (chip) {
+      chip.textContent = label || (online ? 'ESP32 en línea' : 'Desconectado');
+      chip.className = 'chip ' + (online ? 'chip-green' : (State.connected ? 'chip-amber' : 'chip-neutral'));
+    }
+  }
+
+  function registrarHeartbeatEsp32() {
+    State.lastEsp32HeartbeatTs = Date.now();
+    if (!State.esp32Online) {
+      State.esp32Online = true;
+      actualizarEstadoEsp32UI(true, 'ESP32 en línea');
+    }
+  }
+
+  function iniciarHeartbeatMonitor() {
+    if (State.hbTimer) clearInterval(State.hbTimer);
+    actualizarEstadoEsp32UI(false, 'Broker OK · Esperando ESP32');
+    State.hbTimer = setInterval(function () {
+      if (!State.connected) return;
+      var age = State.lastEsp32HeartbeatTs ? (Date.now() - State.lastEsp32HeartbeatTs) : Infinity;
+      if (age > 20000) {
+        State.esp32Online = false;
+        actualizarEstadoEsp32UI(false, 'Broker OK · ESP32 sin señal');
+      }
+    }, 5000);
   }
 
   function enviarComando(cmd) {
@@ -294,10 +328,23 @@
      MENSAJES MQTT ENTRANTES
   ═══════════════════════════════════════════ */
   function manejarMensaje(topic, msg) {
+    // Registrar heartbeat real del ESP32 (excluyendo mensajes propios de la app)
+    if (msg !== 'APP_ONLINE' && (
+      topic === CFG.topics.distancia ||
+      topic === CFG.topics.led ||
+      topic === CFG.topics.estado ||
+      topic.indexOf('/status') !== -1 ||
+      topic.indexOf('/telemetria') !== -1
+    )) {
+      registrarHeartbeatEsp32();
+    }
+
     if (topic === CFG.topics.distancia) {
       State.lastDist = parseInt(msg);
       var el = document.getElementById('mqtt-dist-val');
       if (el) el.textContent = msg + ' cm';
+      var liveDist = document.getElementById('esp32-live-dist');
+      if (liveDist) liveDist.textContent = msg + ' cm';
     }
     if (topic === CFG.topics.led) {
       State.lastLed = msg;
@@ -314,14 +361,7 @@
         el.textContent = msg;
         el.style.color = msg === 'EMERGENCIA' ? '#ef4444' : msg === 'ONLINE' ? '#22c55e' : '#6b7280';
       }
-      // Si el ESP32 detecta alumno cerca/lejos, actualizar semáforo por sensor
-      if (msg === 'ALUMNO_CERCA') {
-        // No sobreescribir si tenemos GPS propio
-        if (!State.currentPos) actualizarSemaforoUI('verde', 0, 'ESP32: alumno cerca');
-      }
-      if (msg === 'ALUMNO_LEJOS') {
-        if (!State.currentPos) actualizarSemaforoUI('rojo', 999, 'ESP32: alumno lejos');
-      }
+      // Nota: HC-SR04 es solo telemetría de proximidad en estación; nunca determina seguridad en ruta.
     }
     if (topic === CFG.topics.emergencia) {
       var el = document.getElementById('mqtt-emerg-val');

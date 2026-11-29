@@ -3137,22 +3137,33 @@ document.querySelectorAll('.web-frame').forEach(function(frame) {
   }
 
   function pubVision(topic, data) {
+    var payload = Object.assign({
+      deviceId: DEVICE_ID,
+      topic: topic,
+      ts: new Date().toISOString()
+    }, data || {});
     try {
       var cli = (global.VsMQTT && global.VsMQTT.state && global.VsMQTT.state.client);
-      if (!cli || !cli.connected) return;
-      cli.publish(topic, JSON.stringify(Object.assign({
-        deviceId: DEVICE_ID,
-        ts: new Date().toISOString()
-      }, data || {})));
+      if (cli && cli.connected) {
+        cli.publish(topic, JSON.stringify(payload));
+      }
+    } catch (e) {}
+    try {
+      if ((topic === TOPICS.alerta || topic === TOPICS.desviacion) &&
+          global.ViaSeguraFirebase && global.ViaSeguraFirebase.isReady()) {
+        global.ViaSeguraFirebase.saveVisionEvent(payload);
+      }
     } catch (e) {}
   }
 
   function updateEspBadge() {
     var badge = document.getElementById('sv-esp-badge');
     if (!badge) return;
-    var ok = Boolean(global.VsMQTT && global.VsMQTT.state && global.VsMQTT.state.connected);
-    badge.textContent = ok ? 'ESP32: Conectado' : 'ESP32: Desconectado';
-    badge.className = 'sv-badge ' + (ok ? 'sv-badge-on' : 'sv-badge-off');
+    var st = global.VsMQTT && global.VsMQTT.state;
+    var brokerOk = Boolean(st && st.connected);
+    var espOk = Boolean(st && st.esp32Online);
+    badge.textContent = espOk ? 'ESP32: En línea' : (brokerOk ? 'Broker OK · Sin ESP32' : 'ESP32: Desconectado');
+    badge.className = 'sv-badge ' + (espOk ? 'sv-badge-on' : (brokerOk ? 'sv-badge-info' : 'sv-badge-off'));
   }
   setInterval(updateEspBadge, 2500);
 
