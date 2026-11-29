@@ -392,7 +392,7 @@ body.dark .leaflet-control-attribution { background:rgba(15,23,42,.78) !importan
       <div id="recorrido-header" style="background:#475569; color:#fff; text-align:center; padding:12px; font-weight:700; font-size:14px; letter-spacing:1px; transition:background .5s;">SIN RECORRIDO ACTIVO</div>
       <div class="content">
         <!-- 🚦 SEMÁFORO INTELIGENTE HORIZONTAL COMPACTO -->
-        <div class="vs-semaforo-compact" id="vs-semaforo-student" data-state="gris" data-semaforo>
+        <div class="vs-semaforo-compact" id="vs-semaforo-student" data-state="gris">
           <div style="flex:1; min-width:0;">
             <div style="font-weight:700; font-size:13px; color:var(--text);" data-sem-title>BUSCANDO SEÑAL GPS</div>
             <div style="font-size:11px; color:var(--text-muted);" data-sem-reason>Esperando lectura con precisión suficiente…</div>
@@ -1395,14 +1395,14 @@ document.addEventListener('DOMContentLoaded', function () {
 
   /* ── Inicializar mapa cuando se muestra la pantalla recorrido ── */
   function initRecorridoMap() {
-    if (mapInited) {
+    var el = document.getElementById('recorrido-map');
+    if (!el || typeof L === 'undefined') return;
+    if (mapInited || el._leaflet_id || recorridoMap) {
       if (recorridoMap) { try { recorridoMap.invalidateSize(); } catch(e){} }
       return;
     }
-    var el = document.getElementById('recorrido-map');
-    if (!el || typeof L === 'undefined') return;
 
-    window.recorridoMap = recorridoMap;
+    mapInited = true;
     window.initRecorridoMap = initRecorridoMap;
 
     recorridoMap = L.map('recorrido-map', {
