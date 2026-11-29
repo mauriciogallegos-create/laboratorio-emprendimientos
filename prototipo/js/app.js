@@ -3135,6 +3135,11 @@
   // Sincronización en tiempo real con el Escáner de Cámara / Panel Web
   function handleRemoteRouteStatus(data) {
     if (!data || !data.zone) return;
+    // No sobreescribir la pantalla de recorrido del alumno si ViaSeguraTracking está gestionando el semáforo
+    if (window.ViaSeguraTracking && window.ViaSeguraTracking.getSnapshot) {
+      var snap = window.ViaSeguraTracking.getSnapshot();
+      if (!snap || !snap.active) return;
+    }
     const semaforoBoxes = document.querySelectorAll('[data-semaforo]');
     const z = data.zone; // 'green' | 'amber' | 'red'
     const semConfigs = {
