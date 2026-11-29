@@ -440,142 +440,106 @@ body.vs-authed #vs-login { display:none; }
           </div>
         </div>
         <div class="web-content">
-          <!-- Encabezado Smart Vision (Módulo de Innovación) -->
-          <div class="sv-module-container">
-            <div class="sv-module-header">
-              <div class="sv-module-title">
-                <span style="font-size:24px;">👁️</span>
+          <!-- MÓDULO SMART VISION (DISEÑO INNOVACIÓN EXACTO) -->
+          <div class="sv-app-wrapper">
+            <!-- Barra Superior -->
+            <div class="sv-top-bar">
+              <div class="sv-top-title-group">
+                <span class="sv-menu-icon">☰</span>
                 <div>
-                  <h2>VíaSegura Smart Vision</h2>
-                  <div style="font-size:11px; opacity:0.85;">Módulo de Innovación · Machine Learning en el Edge · MediaPipe Pose</div>
+                  <h2 class="sv-main-title">Smart Vision</h2>
+                  <div class="sv-sub-tag">VÍASEGURA · INNOVACIÓN</div>
                 </div>
-                <span class="sv-pill-tag">INNOVACIÓN</span>
               </div>
-              <div class="sv-status-badges">
-                <span id="sv-badge-cam" class="sv-badge waiting">📷 Cámara en espera</span>
-                <span class="sv-badge ready">🧠 MediaPipe Pose IA</span>
-                <span class="sv-badge waiting">🔒 Privacidad: Sin rostro</span>
-              </div>
+              <span class="sv-gear-icon">⚙</span>
             </div>
 
-            <!-- Menú de los 4 Apartados -->
-            <div class="sv-nav-tabs">
-              <button type="button" class="sv-tab-btn active" data-tab="scan"><span>🎯</span> 1. Escaneo Inteligente</button>
-              <button type="button" class="sv-tab-btn" data-tab="heatmap"><span>🔥</span> 2. Mapa de Calor</button>
-              <button type="button" class="sv-tab-btn" data-tab="calib"><span>⚙️</span> 3. Calibración de Rangos</button>
-              <button type="button" class="sv-tab-btn" data-tab="stats"><span>📊</span> 4. Historial y Estadísticas</button>
+            <!-- Fila de Estado: Cámara activa / en espera & MediaPipe Pose -->
+            <div class="sv-status-row">
+              <span id="sv-cam-active-badge" class="sv-cam-state inactive">○ Cámara en espera</span>
+              <span class="sv-engine-badge">MediaPipe Pose</span>
             </div>
 
-            <!-- APARTADO 1: Escaneo Inteligente -->
-            <div id="sv-tab-scan" class="sv-tab-content active">
-              <div class="sv-viewfinder-box">
-                <video id="sv-scanner-video" class="sv-viewfinder-video" autoplay playsinline muted></video>
-                <canvas id="sv-scanner-canvas" class="sv-viewfinder-canvas"></canvas>
+            <!-- Pestañas Pastilla: Escaneo, Calor, Rangos -->
+            <div class="sv-pill-nav">
+              <button type="button" class="sv-pill-btn active" data-tab="scan">Escaneo</button>
+              <button type="button" class="sv-pill-btn" data-tab="heat">Calor</button>
+              <button type="button" class="sv-pill-btn" data-tab="rang">Rangos</button>
+            </div>
 
-                <!-- Semáforo digital superior -->
-                <div class="sv-hud-traffic">
-                  <div style="display:flex; gap:6px;">
-                    <span class="sv-light-dot gray is-on" id="sv-light-gray" title="Persona no detectada"></span>
-                    <span class="sv-light-dot green" id="sv-light-green" title="En rango"></span>
-                    <span class="sv-light-dot amber" id="sv-light-amber" title="Desviado"></span>
-                    <span class="sv-light-dot red" id="sv-light-red" title="Fuera de rango"></span>
+            <!-- VISTA 1: Escaneo Inteligente (HUD Cyberpunk) -->
+            <div id="sv-view-scan" class="sv-panel-view active">
+              <div class="sv-display-frame">
+                <video id="sv-scanner-video" class="sv-raw-video" autoplay playsinline muted></video>
+                <canvas id="sv-scanner-canvas" class="sv-render-canvas"></canvas>
+
+                <!-- Barra Superior del HUD -->
+                <div class="sv-viewport-hud-top">
+                  <div class="sv-traffic-dots">
+                    <span class="sv-tdot green" id="sv-dot-green"></span>
+                    <span class="sv-tdot amber" id="sv-dot-amber"></span>
+                    <span class="sv-tdot red" id="sv-dot-red"></span>
                   </div>
-                  <span id="sv-traffic-label" class="sv-hud-traffic-status">PERSONA NO DETECTADA</span>
+                  <span id="sv-status-label" class="sv-traffic-status-text">PERSONA NO DETECTADA</span>
                 </div>
 
-                <!-- Footer telemetría en HUD -->
-                <div class="sv-hud-footer">
-                  <div>DESVÍO: <b id="sv-hud-dev-txt" style="color:#38bdf8;">—</b></div>
-                  <div>CONFIANZA POSE: <b id="sv-hud-conf-txt" style="color:#86efac;">—</b></div>
-                  <div>REFERENCIA: <b>Piso / Pies</b></div>
-                </div>
+                <div class="sv-zone-label">ZONA 01</div>
 
-                <!-- Prompt para iniciar cámara -->
-                <div id="sv-scanner-prompt" class="sv-viewfinder-prompt">
-                  <div style="font-size:36px;">📷</div>
-                  <div style="font-size:16px; font-weight:700;">Cámara de Monitoreo Peatonal</div>
-                  <p style="font-size:12px; max-width:420px; margin:0; opacity:0.85;">Detección de postura y seguimiento de pies sobre el corredor de paso en tiempo real sin almacenamiento biométrico facial.</p>
-                  <button type="button" class="sv-btn-action sv-btn-primary" onclick="window.ViaSeguraSmartVisionEngine && window.ViaSeguraSmartVisionEngine.startCamera()">▶ INICIAR CÁMARA</button>
-                </div>
-              </div>
-
-              <div class="sv-controls-bar">
-                <button type="button" id="sv-btn-toggle-cam" class="sv-btn-action sv-btn-primary">📷 INICIAR CÁMARA</button>
-                <button type="button" id="sv-btn-calib-center" class="sv-btn-action sv-btn-outline">🎯 CALIBRAR CENTRO</button>
-              </div>
-            </div>
-
-            <!-- APARTADO 2: Mapa de Calor -->
-            <div id="sv-tab-heatmap" class="sv-tab-content">
-              <div style="font-size:13px; font-weight:700; margin-bottom:8px;">Mapa de Acumulación Real de Intensidad de Movimiento</div>
-              <p style="font-size:12px; color:var(--sv-muted); margin:0 0 12px 0;">Visualización de las zonas con mayor concentración y permanencia de tránsito peatonal en el área monitoreada.</p>
-              <div class="sv-heatmap-view">
-                <canvas id="sv-heat-canvas" class="sv-heatmap-canvas" width="640" height="360"></canvas>
-              </div>
-              <div class="sv-heatmap-legend">
-                <span>Baja intensidad</span>
-                <div class="sv-gradient-bar"></div>
-                <span style="font-weight:700; color:#ef4444;">Alta concentración</span>
-              </div>
-            </div>
-
-            <!-- APARTADO 3: Calibración de Rangos -->
-            <div id="sv-tab-calib" class="sv-tab-content">
-              <div style="font-size:13px; font-weight:700; margin-bottom:12px;">Parámetros del Corredor y Sensibilidad</div>
-              <div class="sv-calib-grid">
-                <div class="sv-calib-card">
-                  <label for="sv-cal-center">Eje central (<b id="sv-val-center">50%</b>)</label>
-                  <input type="range" id="sv-cal-center" min="20" max="80" value="50">
-                  <div style="font-size:10px; color:var(--sv-muted); margin-top:4px;">Posición horizontal de la línea guía</div>
-                </div>
-                <div class="sv-calib-card">
-                  <label for="sv-cal-width">Ancho de carril (<b id="sv-val-width">28%</b>)</label>
-                  <input type="range" id="sv-cal-width" min="15" max="60" value="28">
-                  <div style="font-size:10px; color:var(--sv-muted); margin-top:4px;">Zona segura de paso delimitada en verde</div>
-                </div>
-                <div class="sv-calib-card">
-                  <label for="sv-cal-sens">Confianza mínima (<b id="sv-val-sens">50%</b>)</label>
-                  <input type="range" id="sv-cal-sens" min="30" max="90" value="50">
-                  <div style="font-size:10px; color:var(--sv-muted); margin-top:4px;">Umbral mínimo de visibilidad de articulaciones</div>
-                </div>
-                <div class="sv-calib-card">
-                  <label for="sv-cal-meters">Ancho físico estimado (<b id="sv-val-meters">2.5 m</b>)</label>
-                  <input type="range" id="sv-cal-meters" min="10" max="60" value="25">
-                  <div style="font-size:10px; color:var(--sv-muted); margin-top:4px;">Referencia física en metros para estimación</div>
+                <!-- Prompt inicial antes de encender -->
+                <div id="sv-scanner-prompt" class="sv-start-prompt">
+                  <div style="font-size:32px;">📷</div>
+                  <div style="font-size:15px; font-weight:700;">Cámara en espera</div>
+                  <p style="font-size:12px; opacity:0.8; margin:0; max-width:260px;">Presiona "Iniciar cámara" para comenzar el escaneo corporal en tiempo real.</p>
                 </div>
               </div>
             </div>
 
-            <!-- APARTADO 4: Historial y Estadísticas -->
-            <div id="sv-tab-stats" class="sv-tab-content">
-              <div class="sv-stats-kpi-grid">
-                <div class="sv-kpi-card">
-                  <div class="sv-kpi-val" id="sv-kpi-green">0s</div>
-                  <div class="sv-kpi-lbl">Tiempo en carril seguro</div>
-                </div>
-                <div class="sv-kpi-card">
-                  <div class="sv-kpi-val" id="sv-kpi-dev" style="color:var(--sv-amber);">0</div>
-                  <div class="sv-kpi-lbl">Desviaciones registradas</div>
-                </div>
-                <div class="sv-kpi-card">
-                  <div class="sv-kpi-val" id="sv-kpi-total">0</div>
-                  <div class="sv-kpi-lbl">Cuadros evaluados</div>
+            <!-- VISTA 2: Mapa de Calor Real -->
+            <div id="sv-view-heat" class="sv-panel-view">
+              <div class="sv-display-frame">
+                <canvas id="sv-heat-canvas" class="sv-render-canvas" width="480" height="600"></canvas>
+                <div class="sv-viewport-hud-top">
+                  <span style="font-size:11px; font-weight:800; color:#38bdf8;">MAPA DE CALOR 2D</span>
+                  <span style="font-size:11px; color:#94a3b8;">Concentración</span>
                 </div>
               </div>
+            </div>
 
-              <div style="font-size:13px; font-weight:700; margin-bottom:8px;">Registro de Eventos y Desviaciones</div>
-              <table class="sv-event-table">
-                <thead>
-                  <tr>
-                    <th>Evento</th>
-                    <th>Detalle</th>
-                    <th>Hora</th>
-                  </tr>
-                </thead>
-                <tbody id="sv-event-tbody">
-                  <tr><td colspan="3" style="text-align:center; color:var(--sv-muted);">Sin eventos registrados</td></tr>
-                </tbody>
-              </table>
+            <!-- VISTA 3: Rangos y Calibración -->
+            <div id="sv-view-rang" class="sv-panel-view">
+              <div class="sv-calib-list">
+                <div class="sv-calib-row">
+                  <label for="sv-rang-width">Ancho de Corredor (<b id="sv-rang-width-val">30%</b>)</label>
+                  <input type="range" id="sv-rang-width" min="15" max="60" value="30">
+                </div>
+                <div style="font-size:11px; color:#94a3b8;">Ajusta el margen verde permitido para la trayectoria del estudiante.</div>
+              </div>
+            </div>
+
+            <!-- Grid de Métricas 2x2 (Exacto a la maqueta) -->
+            <div class="sv-metrics-2x2">
+              <div class="sv-metric-tile">
+                <span class="tile-title">Desviación</span>
+                <span class="tile-value" id="sv-metric-dev">0%</span>
+              </div>
+              <div class="sv-metric-tile">
+                <span class="tile-title">Visibilidad pose</span>
+                <span class="tile-value" id="sv-metric-vis">0%</span>
+              </div>
+              <div class="sv-metric-tile">
+                <span class="tile-title">Referencia</span>
+                <span class="tile-value" id="sv-metric-ref" style="font-size:15px;">Pies / suelo</span>
+              </div>
+              <div class="sv-metric-tile">
+                <span class="tile-title">Personas</span>
+                <span class="tile-value" id="sv-metric-people">0</span>
+              </div>
+            </div>
+
+            <!-- Botones de Acción (Rojo y Azul oscuro) -->
+            <div class="sv-action-buttons">
+              <button type="button" id="sv-btn-toggle" class="sv-btn-control btn-danger-custom" style="background:#2563eb;">Iniciar cámara</button>
+              <button type="button" id="sv-btn-calib" class="sv-btn-control btn-primary-custom">Calibrar zona</button>
             </div>
           </div>
 

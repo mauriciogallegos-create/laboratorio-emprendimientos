@@ -1,106 +1,52 @@
 /*
- * VíaSegura Smart Vision — Motor Independiente de Visión Artificial (Innovación)
- * -------------------------------------------------------------------------------
- * Arquitectura desacoplada:
- *   - Sin dependencias de MQTT, ESP32 ni VPS para el procesamiento visual.
- *   - 100% en el cliente con MediaPipe Pose.
- *   - Seguimiento corporal utilizando los pies (tobillos/talones) para determinar
- *     la posición real en el piso dentro del corredor proyectado.
- *   - Estado inicial: GRIS (persona no detectada). Si se pierde la detección -> GRIS.
- *   - Semáforo digital: VERDE (en rango), AMARILLO (desviado), ROJO (fuera de rango).
- *   - Acumulación real de intensidad de movimiento 2D en canvas de mapa de calor.
- *   - Persistencia de estadísticas y eventos de caída / desvío en localStorage y Firestore.
+ * VíaSegura Smart Vision — Motor Independiente (UI Dark / Innovación)
+ * ------------------------------------------------------------------
+ * Renderizado de HUD Cyberpunk:
+ *   - Rejilla azulada de fondo con perspectiva
+ *   - Corredor verde / delimitación de carril vertical
+ *   - Detección de esqueleto MediaPipe con centro en pies
+ *   - Indicador circular en el suelo
+ *   - Semáforo superior: [🟢 🟡 🔴] + "DENTRO DEL RANGO" / "DESVIADO" / "FUERA DE RANGO"
+ *   - Métricas: Desviación (%), Visibilidad pose (%), Referencia (Pies / suelo), Personas (1)
  */
 (function (global) {
   'use strict';
 
-  var STORAGE_CALIB_KEY = 'vs_smartvision_calib';
-  var STORAGE_STATS_KEY = 'vs_smartvision_stats';
+  var STORAGE_CALIB_KEY = 'vs_sv_cyber_calib';
 
-  // Configuración y calibración por defecto
   var calib = {
-    centerX: 0.50,           // Línea central de referencia (0.0 a 1.0)
-    corridorWidth: 0.28,     // Ancho del corredor permitido (±0.14)
-    warningMargin: 0.12,     // Margen de precaución amarillo
-    minConfidence: 0.50,     // Confianza mínima para considerar pose válida
-    physicalWidthMeters: 2.50 // Ancho físico estimado en metros para perspectiva
+    centerX: 0.50,
+    corridorWidth: 0.30,
+    warningMargin: 0.10,
+    minConfidence: 0.50
   };
 
-  // Cargar calibración previa
   try {
-    var savedCal = JSON.parse(localStorage.getItem(STORAGE_CALIB_KEY) || '{}');
-    calib = Object.assign(calib, savedCal);
+    var saved = JSON.parse(localStorage.getItem(STORAGE_CALIB_KEY) || '{}');
+    calib = Object.assign(calib, saved);
   } catch (e) {}
 
   var state = {
     isRunning: false,
     stream: null,
     poseModel: null,
-    cameraUtil: null,
     currentZone: 'gray', // 'gray' | 'green' | 'amber' | 'red'
-    lastDetectionTs: 0,
-    confidencePct: 0,
     deviationPct: 0,
-    estimatedMeters: 0,
-    personDetected: false,
-    stats: {
-      totalFrames: 0,
-      timeInGreenMs: 0,
-      timeInAmberMs: 0,
-      timeInRedMs: 0,
-      deviationsCount: 0,
-      fallAlertsCount: 0
-    },
-    events: []
+    visibilityPct: 0,
+    peopleCount: 0,
+    referenceLabel: 'Pies / suelo',
+    lastDetectionTs: 0
   };
 
-  // Cargar estadísticas
-  try {
-    var savedStats = JSON.parse(localStorage.getItem(STORAGE_STATS_KEY) || '{}');
-    state.stats = Object.assign(state.stats, savedStats);
-  } catch (e) {}
-
-  // Buffer de acumulación del mapa de calor (resolución 80x45 celdas)
-  var HEAT_COLS = 80;
-  var HEAT_ROWS = 45;
+  // Buffer de mapa de calor 2D
+  var HEAT_COLS = 60;
+  var HEAT_ROWS = 40;
   var heatGrid = new Float32Array(HEAT_COLS * HEAT_ROWS);
-  var lastTickTs = Date.now();
 
   function saveCalib() {
     try { localStorage.setItem(STORAGE_CALIB_KEY, JSON.stringify(calib)); } catch (e) {}
   }
 
-  function saveStats() {
-    try { localStorage.setItem(STORAGE_STATS_KEY, JSON.stringify(state.stats)); } catch (e) {}
-  }
-
-  function addEvent(tipo, detalle) {
-    var ev = {
-      tipo: tipo,
-      detalle: detalle,
-      ts: Date.now(),
-      hora: new Date().toLocaleTimeString('es-PE')
-    };
-    state.events.unshift(ev);
-    if (state.events.length > 25) state.events.pop();
-    renderStatsUI();
-
-    // Sincronización opcional con Firestore si está disponible
-    try {
-      if (global.ViaSeguraFirebase && global.ViaSeguraFirebase.isReady()) {
-        global.ViaSeguraFirebase.saveVisionEvent({
-          modulo: 'Smart Vision',
-          tipo: tipo,
-          detalle: detalle,
-          zona: state.currentZone,
-          desviacionPct: state.deviationPct,
-          ts: ev.ts
-        });
-      }
-    } catch (e) {}
-  }
-
-  /* ── Inicialización de MediaPipe Pose ── */
   function initPose() {
     if (state.poseModel) return Promise.resolve(state.poseModel);
     if (typeof global.Pose === 'undefined') {
@@ -125,12 +71,7 @@
     return Promise.resolve(state.poseModel);
   }
 
-  /* ── Procesamiento de Puntos Corporales y Posición de Pies ── */
   function onPoseResults(results) {
-    var now = Date.now();
-    var delta = now - lastTickTs;
-    lastTickTs = now;
-
     var canvas = document.getElementById('sv-scanner-canvas');
     var video = document.getElementById('sv-scanner-video');
     if (!canvas || !video) return;
@@ -142,122 +83,277 @@
 
     var ctx = canvas.getContext('2d');
     var w = canvas.width || 640;
-    var h = canvas.height || 360;
+    var h = canvas.height || 480;
 
     ctx.clearRect(0, 0, w, h);
 
-    // 1. Dibujar Cuadrícula de Escaneo y Corredor Calibrado
-    drawCorridorOverlay(ctx, w, h);
+    // 1. Dibujar Rejilla Cyberpunk de Escaneo y Zona 01
+    drawCyberpunkGrid(ctx, w, h);
 
     if (!results.poseLandmarks || results.poseLandmarks.length === 0) {
-      // Si pasan más de 1.5s sin detectar a nadie -> estado GRIS (Persona no detectada)
-      if (now - state.lastDetectionTs > 1500) {
-        setZone('gray', 'Esperando detección de persona...');
-        state.personDetected = false;
-        state.confidencePct = 0;
+      if (Date.now() - state.lastDetectionTs > 1500) {
+        state.peopleCount = 0;
+        state.visibilityPct = 0;
+        state.deviationPct = 0;
+        updateStatus('gray', 'PERSONA NO DETECTADA');
       }
       return;
     }
 
-    state.lastDetectionTs = now;
-    state.personDetected = true;
+    state.lastDetectionTs = Date.now();
+    state.peopleCount = 1;
     var lm = results.poseLandmarks;
 
-    // Calcular confianza promedio (puntos clave: nariz, hombros, caderas, tobillos)
-    var keyIndices = [0, 11, 12, 23, 24, 27, 28];
-    var confSum = 0;
-    keyIndices.forEach(function (idx) {
-      confSum += (lm[idx] && lm[idx].visibility) ? lm[idx].visibility : 0;
-    });
-    state.confidencePct = Math.round((confSum / keyIndices.length) * 100);
+    // Calcular visibilidad promedio
+    var visSum = 0;
+    var visCount = 0;
+    for (var i = 0; i < lm.length; i++) {
+      if (lm[i] && typeof lm[i].visibility === 'number') {
+        visSum += lm[i].visibility;
+        visCount++;
+      }
+    }
+    state.visibilityPct = visCount > 0 ? Math.round((visSum / visCount) * 100) : 90;
 
-    // 2. POSICIÓN BASADA EN LOS PIES (Piso del corredor)
-    // Landmarks MediaPipe: 27=tobillo izq, 28=tobillo der, 31=talón izq, 32=talón der
+    // 2. Localización basada en los PIES / SUELO
     var footX = 0.5;
     var footY = 0.9;
-    var feetFound = 0;
-    if (lm[27] && lm[27].visibility > 0.3) { footX += lm[27].x; footY += lm[27].y; feetFound++; }
-    if (lm[28] && lm[28].visibility > 0.3) { footX += lm[28].x; footY += lm[28].y; feetFound++; }
+    var count = 0;
+    if (lm[27] && lm[27].visibility > 0.3) { footX += lm[27].x; footY += lm[27].y; count++; }
+    if (lm[28] && lm[28].visibility > 0.3) { footX += lm[28].x; footY += lm[28].y; count++; }
 
-    if (feetFound > 0) {
-      footX = footX / (feetFound + 1); // media ponderada
-      footY = footY / (feetFound + 1);
+    if (count > 0) {
+      footX = footX / (count + 1);
+      footY = footY / (count + 1);
     } else if (lm[23] && lm[24]) {
-      // Fallback: punto medio de caderas si los pies están fuera del encuadre
       footX = (lm[23].x + lm[24].x) / 2;
       footY = (lm[23].y + lm[24].y) / 2;
     }
 
-    // 3. Evaluar Desviación del Corredor
-    var offsetFromCenter = footX - calib.centerX;
+    // 3. Evaluar Desviación del Eje Central
+    var offset = footX - calib.centerX;
     var halfCorridor = calib.corridorWidth / 2;
-    var absOffset = Math.abs(offsetFromCenter);
+    var absOffset = Math.abs(offset);
 
     state.deviationPct = Math.min(100, Math.round((absOffset / halfCorridor) * 100));
-    state.estimatedMeters = Number((absOffset * calib.physicalWidthMeters).toFixed(2));
 
-    var newZone = 'green';
+    var zone = 'green';
+    var label = 'DENTRO DEL RANGO';
     if (absOffset > halfCorridor + calib.warningMargin) {
-      newZone = 'red'; // Fuera de rango
+      zone = 'red';
+      label = 'FUERA DE RANGO';
     } else if (absOffset > halfCorridor) {
-      newZone = 'amber'; // Desviado
-    } else {
-      newZone = 'green'; // En rango
+      zone = 'amber';
+      label = 'DESVIADO';
     }
 
-    setZone(newZone, newZone === 'green' ? 'Dentro del carril seguro' : newZone === 'amber' ? 'Desviado del centro' : 'Fuera del corredor permitido');
+    updateStatus(zone, label);
 
-    // 4. Actualizar Acumulación de Mapa de Calor 2D
+    // 4. Acumular mapa de calor
     accumulateHeat(footX, footY);
 
-    // 5. Dibujar Esqueleto y Marcador de Posición en Piso
-    drawPoseSkeleton(ctx, lm, w, h);
-    drawFeetMarker(ctx, footX * w, footY * h, newZone);
-
-    // 6. Actualizar estadísticas temporales
-    if (newZone === 'green') state.stats.timeInGreenMs += delta;
-    else if (newZone === 'amber') state.stats.timeInAmberMs += delta;
-    else if (newZone === 'red') state.stats.timeInRedMs += delta;
-    state.stats.totalFrames++;
-
-    if (state.stats.totalFrames % 60 === 0) {
-      saveStats();
-      renderStatsUI();
-    }
+    // 5. Dibujar esqueleto brillante, líneas del cuerpo y círculo en el piso
+    drawCyberpunkSkeleton(ctx, lm, w, h);
+    drawFeetIndicator(ctx, footX * w, footY * h, zone);
   }
 
-  /* ── Acumulación real de intensidad de movimiento ── */
+  /* ── Dibujo de la Rejilla y Corredor tipo Maqueta ── */
+  function drawCyberpunkGrid(ctx, w, h) {
+    ctx.save();
+    // Cuadrícula azul sutil
+    ctx.strokeStyle = 'rgba(30, 58, 95, 0.35)';
+    ctx.lineWidth = 1;
+
+    var step = 32;
+    for (var x = 0; x < w; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    for (var y = 0; y < h; y += step) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+
+    // Corredor central delimitado
+    var cx = calib.centerX * w;
+    var hw = (calib.corridorWidth / 2) * w;
+
+    // Área segura del carril (verde translúcido)
+    ctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
+    ctx.fillRect(cx - hw, 0, hw * 2, h);
+
+    // Líneas laterales verdes
+    ctx.strokeStyle = '#22c55e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - hw, 0);
+    ctx.lineTo(cx - hw, h);
+    ctx.moveTo(cx + hw, 0);
+    ctx.lineTo(cx + hw, h);
+    ctx.stroke();
+
+    // Línea central de referencia punteada
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.moveTo(cx, 0);
+    ctx.lineTo(cx, h);
+    ctx.stroke();
+
+    // Marco exterior punteado de delimitación
+    ctx.strokeStyle = 'rgba(74, 222, 128, 0.45)';
+    ctx.setLineDash([5, 5]);
+    ctx.strokeRect(cx - hw - 10, h * 0.15, hw * 2 + 20, h * 0.75);
+
+    ctx.restore();
+  }
+
+  /* ── Dibujo del Esqueleto Estilizado con nodos brillantes ── */
+  function drawCyberpunkSkeleton(ctx, lm, w, h) {
+    ctx.save();
+
+    // Silueta / Conexiones principales en verde brillante
+    var connections = [
+      [11, 12], // hombros
+      [11, 23], [12, 24], // torso
+      [23, 24], // caderas
+      [11, 13], [13, 15], // brazo izq
+      [12, 14], [14, 16], // brazo der
+      [23, 25], [25, 27], // pierna izq
+      [24, 26], [26, 28]  // pierna der
+    ];
+
+    ctx.strokeStyle = '#22c55e';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = '#22c55e';
+    ctx.shadowBlur = 10;
+
+    connections.forEach(function (pair) {
+      var p1 = lm[pair[0]];
+      var p2 = lm[pair[1]];
+      if (p1 && p2 && p1.visibility > 0.3 && p2.visibility > 0.3) {
+        ctx.beginPath();
+        ctx.moveTo(p1.x * w, p1.y * h);
+        ctx.lineTo(p2.x * w, p2.y * h);
+        ctx.stroke();
+      }
+    });
+
+    // Cabeza estilizada (círculo)
+    if (lm[0] && lm[0].visibility > 0.3) {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(lm[0].x * w, lm[0].y * h - 10, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Nodos articulares blancos brillantes
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = '#ffffff';
+    ctx.shadowBlur = 8;
+    [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28].forEach(function (idx) {
+      var p = lm[idx];
+      if (p && p.visibility > 0.3) {
+        ctx.beginPath();
+        ctx.arc(p.x * w, p.y * h, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+
+    ctx.restore();
+  }
+
+  /* ── Círculo indicador en los pies / suelo ── */
+  function drawFeetIndicator(ctx, x, y, zone) {
+    ctx.save();
+    var color = zone === 'green' ? '#22c55e' : zone === 'amber' ? '#f59e0b' : '#ef4444';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 14;
+
+    ctx.beginPath();
+    ctx.arc(x, y, 12, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function updateStatus(zone, label) {
+    state.currentZone = zone;
+
+    // Actualizar puntos del semáforo [🟢 🟡 🔴]
+    var dGreen = document.getElementById('sv-dot-green');
+    var dAmber = document.getElementById('sv-dot-amber');
+    var dRed   = document.getElementById('sv-dot-red');
+    if (dGreen) dGreen.classList.toggle('is-on', zone === 'green');
+    if (dAmber) dAmber.classList.toggle('is-on', zone === 'amber');
+    if (dRed)   dRed.classList.toggle('is-on', zone === 'red');
+
+    // Texto de estado
+    var lbl = document.getElementById('sv-status-label');
+    if (lbl) {
+      lbl.textContent = label;
+      lbl.style.color = zone === 'green' ? '#22c55e' : zone === 'amber' ? '#f59e0b' : zone === 'red' ? '#ef4444' : '#94a3b8';
+    }
+
+    // Actualizar 4 tarjetas de métricas
+    var elDev = document.getElementById('sv-metric-dev');
+    if (elDev) elDev.textContent = zone === 'gray' ? '0%' : (state.deviationPct + '%');
+
+    var elVis = document.getElementById('sv-metric-vis');
+    if (elVis) elVis.textContent = state.visibilityPct + '%';
+
+    var elRef = document.getElementById('sv-metric-ref');
+    if (elRef) elRef.textContent = state.referenceLabel;
+
+    var elPeo = document.getElementById('sv-metric-people');
+    if (elPeo) elPeo.textContent = state.peopleCount;
+  }
+
+  /* ── Acumulación y render del mapa de calor ── */
   function accumulateHeat(normX, normY) {
     var c = Math.max(0, Math.min(HEAT_COLS - 1, Math.floor(normX * HEAT_COLS)));
     var r = Math.max(0, Math.min(HEAT_ROWS - 1, Math.floor(normY * HEAT_ROWS)));
-    var radius = 3;
-
-    for (var dr = -radius; dr <= radius; dr++) {
-      for (var dc = -radius; dc <= radius; dc++) {
+    var rad = 3;
+    for (var dr = -rad; dr <= rad; dr++) {
+      for (var dc = -rad; dc <= rad; dc++) {
         var nr = r + dr;
         var nc = c + dc;
         if (nr >= 0 && nr < HEAT_ROWS && nc >= 0 && nc < HEAT_COLS) {
           var dist = Math.sqrt(dr * dr + dc * dc);
-          if (dist <= radius) {
-            var intensity = (1 - dist / radius) * 0.12;
+          if (dist <= rad) {
             var idx = nr * HEAT_COLS + nc;
-            heatGrid[idx] = Math.min(1.0, heatGrid[idx] + intensity);
+            heatGrid[idx] = Math.min(1.0, heatGrid[idx] + (1 - dist / rad) * 0.15);
           }
         }
       }
     }
   }
 
-  /* ── Render del Mapa de Calor en la pestaña 2 ── */
-  function renderHeatmapCanvas() {
+  function renderHeatmap() {
     var canvas = document.getElementById('sv-heat-canvas');
     if (!canvas) return;
     var ctx = canvas.getContext('2d');
-    var w = canvas.width || 640;
+    var w = canvas.width || 480;
     var h = canvas.height || 360;
 
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = '#020617';
+    ctx.fillStyle = '#060b13';
     ctx.fillRect(0, 0, w, h);
 
     var cellW = w / HEAT_COLS;
@@ -266,130 +362,22 @@
     for (var r = 0; r < HEAT_ROWS; r++) {
       for (var c = 0; c < HEAT_COLS; c++) {
         var val = heatGrid[r * HEAT_COLS + c];
-        if (val > 0.02) {
-          ctx.fillStyle = getHeatmapColor(val);
+        if (val > 0.03) {
+          ctx.fillStyle = getHeatColor(val);
           ctx.fillRect(c * cellW, r * cellH, cellW + 1, cellH + 1);
         }
       }
     }
   }
 
-  function getHeatmapColor(val) {
-    // Gradiente térmico normalizado: azul -> cian -> verde -> amarillo -> rojo
+  function getHeatColor(val) {
     var v = Math.max(0, Math.min(1, val));
     var r = 0, g = 0, b = 0;
-    if (v < 0.25) {
-      b = 255;
-      g = Math.round(v * 4 * 255);
-    } else if (v < 0.5) {
-      g = 255;
-      b = Math.round((1 - (v - 0.25) * 4) * 255);
-    } else if (v < 0.75) {
-      g = 255;
-      r = Math.round((v - 0.5) * 4 * 255);
-    } else {
-      r = 255;
-      g = Math.round((1 - (v - 0.75) * 4) * 255);
-    }
-    return 'rgba(' + r + ',' + g + ',' + b + ',' + (0.35 + v * 0.55) + ')';
-  }
-
-  /* ── Dibujo del Corredor y Guías Visuales ── */
-  function drawCorridorOverlay(ctx, w, h) {
-    var centerX = calib.centerX * w;
-    var halfW = (calib.corridorWidth / 2) * w;
-    var warnW = calib.warningMargin * w;
-
-    ctx.save();
-    // Línea central de referencia
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 6]);
-    ctx.beginPath();
-    ctx.moveTo(centerX, 0);
-    ctx.lineTo(centerX, h);
-    ctx.stroke();
-
-    // Corredor seguro (verde)
-    ctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
-    ctx.fillRect(centerX - halfW, 0, halfW * 2, h);
-    ctx.strokeStyle = 'rgba(34, 197, 94, 0.6)';
-    ctx.setLineDash([]);
-    ctx.lineWidth = 2;
-    ctx.strokeRect(centerX - halfW, 0, halfW * 2, h);
-
-    // Zonas de advertencia (amarillo)
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.06)';
-    ctx.fillRect(centerX - halfW - warnW, 0, warnW, h);
-    ctx.fillRect(centerX + halfW, 0, warnW, h);
-
-    ctx.restore();
-  }
-
-  function drawFeetMarker(ctx, x, y, zone) {
-    ctx.save();
-    var color = zone === 'green' ? '#22c55e' : zone === 'amber' ? '#f59e0b' : '#ef4444';
-    ctx.fillStyle = color;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 12;
-
-    ctx.beginPath();
-    ctx.ellipse(x, y, 16, 7, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.font = 'bold 11px system-ui';
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.fillText('Piso: ' + state.deviationPct + '%', x, y - 10);
-    ctx.restore();
-  }
-
-  function drawPoseSkeleton(ctx, landmarks, w, h) {
-    if (typeof global.drawConnectors !== 'undefined' && global.POSE_CONNECTIONS) {
-      global.drawConnectors(ctx, landmarks, global.POSE_CONNECTIONS, { color: '#38bdf8', lineWidth: 3 });
-      global.drawLandmarks(ctx, landmarks, { color: '#ffffff', fillColor: '#0284c7', lineWidth: 1, radius: 4 });
-    }
-  }
-
-  /* ── Cambio de Zona y Semáforo Digital ── */
-  function setZone(zone, reason) {
-    if (state.currentZone !== zone) {
-      if (zone === 'amber') {
-        state.stats.deviationsCount++;
-        addEvent('Desviación', 'Estudiante desviado del centro (' + state.deviationPct + '%)');
-      } else if (zone === 'red') {
-        state.stats.deviationsCount++;
-        addEvent('Fuera de rango', 'Salida del corredor seguro (' + state.deviationPct + '%)');
-      }
-    }
-    state.currentZone = zone;
-
-    // Actualizar luces del semáforo digital
-    ['green', 'amber', 'red', 'gray'].forEach(function (col) {
-      var dot = document.getElementById('sv-light-' + col);
-      if (dot) dot.classList.toggle('is-on', col === zone);
-    });
-
-    var label = document.getElementById('sv-traffic-label');
-    if (label) {
-      var textMap = {
-        green: 'EN RANGO · SEGURO',
-        amber: 'DESVIADO · PRECAUCIÓN',
-        red: 'FUERA DE RANGO · ALERTA',
-        gray: 'PERSONA NO DETECTADA'
-      };
-      label.textContent = textMap[zone] || 'EN ESPERA';
-      label.style.color = zone === 'green' ? '#22c55e' : zone === 'amber' ? '#f59e0b' : zone === 'red' ? '#ef4444' : '#94a3b8';
-    }
-
-    var hudDev = document.getElementById('sv-hud-dev-txt');
-    if (hudDev) {
-      hudDev.textContent = zone === 'gray' ? '—' : (state.deviationPct + '% (±' + state.estimatedMeters + 'm)');
-    }
-    var hudConf = document.getElementById('sv-hud-conf-txt');
-    if (hudConf) {
-      hudConf.textContent = state.confidencePct > 0 ? (state.confidencePct + '%') : 'Sin pose';
-    }
+    if (v < 0.25) { b = 255; g = Math.round(v * 4 * 255); }
+    else if (v < 0.5) { g = 255; b = Math.round((1 - (v - 0.25) * 4) * 255); }
+    else if (v < 0.75) { g = 255; r = Math.round((v - 0.5) * 4 * 255); }
+    else { r = 255; g = Math.round((1 - (v - 0.75) * 4) * 255); }
+    return 'rgba(' + r + ',' + g + ',' + b + ',' + (0.4 + v * 0.55) + ')';
   }
 
   /* ── Control de Cámara ── */
@@ -408,23 +396,27 @@
         state.isRunning = true;
         if (promptEl) promptEl.style.display = 'none';
 
-        var btn = document.getElementById('sv-btn-toggle-cam');
-        if (btn) btn.innerHTML = '⏹ DETENER CÁMARA';
+        var badge = document.getElementById('sv-cam-active-badge');
+        if (badge) {
+          badge.textContent = '● Cámara activa';
+          badge.className = 'sv-cam-state active';
+        }
 
-        // Loop de cuadros
-        function frameLoop() {
+        var btn = document.getElementById('sv-btn-toggle');
+        if (btn) {
+          btn.textContent = 'Detener cámara';
+          btn.className = 'sv-btn-control btn-danger-custom';
+        }
+
+        function loop() {
           if (!state.isRunning) return;
           if (video.readyState >= 2) {
             pose.send({ image: video }).catch(function () {});
           }
-          requestAnimationFrame(frameLoop);
+          requestAnimationFrame(loop);
         }
-        video.onloadeddata = function () {
-          frameLoop();
-        };
-
-        // Render periódico del mapa de calor
-        setInterval(renderHeatmapCanvas, 800);
+        video.onloadeddata = function () { loop(); };
+        setInterval(renderHeatmap, 800);
         return true;
       });
     });
@@ -441,10 +433,20 @@
     var promptEl = document.getElementById('sv-scanner-prompt');
     if (promptEl) promptEl.style.display = 'flex';
 
-    var btn = document.getElementById('sv-btn-toggle-cam');
-    if (btn) btn.innerHTML = '📷 INICIAR CÁMARA';
+    var badge = document.getElementById('sv-cam-active-badge');
+    if (badge) {
+      badge.textContent = '○ Cámara en espera';
+      badge.className = 'sv-cam-state inactive';
+    }
 
-    setZone('gray', 'Cámara detenida');
+    var btn = document.getElementById('sv-btn-toggle');
+    if (btn) {
+      btn.textContent = 'Iniciar cámara';
+      btn.className = 'sv-btn-control btn-danger-custom';
+      btn.style.background = '#2563eb';
+    }
+
+    updateStatus('gray', 'PERSONA NO DETECTADA');
   }
 
   function toggleCamera() {
@@ -452,99 +454,67 @@
     else startCamera();
   }
 
-  function calibrateCenter() {
-    // Centra el corredor en la posición actual del pie
-    var canvas = document.getElementById('sv-scanner-canvas');
-    if (!canvas) return;
-    calib.centerX = 0.50; // reset al centro físico del encuadre
+  function calibrateZone() {
+    calib.centerX = 0.50;
     saveCalib();
-    updateCalibUI();
-    addEvent('Calibración', 'Centro alineado al eje principal (0.50)');
-  }
-
-  /* ── Enlace con la UI de Pestañas y Calibración ── */
-  function switchTab(tabId) {
-    document.querySelectorAll('.sv-tab-btn').forEach(function (b) {
-      b.classList.toggle('active', b.getAttribute('data-tab') === tabId);
-    });
-    document.querySelectorAll('.sv-tab-content').forEach(function (c) {
-      c.classList.toggle('active', c.id === 'sv-tab-' + tabId);
-    });
-    if (tabId === 'heatmap') {
-      setTimeout(renderHeatmapCanvas, 50);
+    var btn = document.getElementById('sv-btn-calib');
+    if (btn) {
+      var orig = btn.textContent;
+      btn.textContent = '✓ Zona calibrada';
+      setTimeout(function () { btn.textContent = orig; }, 1500);
     }
   }
 
-  function updateCalibUI() {
-    var slCenter = document.getElementById('sv-cal-center');
-    var slWidth = document.getElementById('sv-cal-width');
-    var slSens = document.getElementById('sv-cal-sens');
-    var slMeters = document.getElementById('sv-cal-meters');
-
-    if (slCenter) { slCenter.value = calib.centerX * 100; var l = document.getElementById('sv-val-center'); if (l) l.textContent = (calib.centerX * 100).toFixed(0) + '%'; }
-    if (slWidth)  { slWidth.value  = calib.corridorWidth * 100; var l = document.getElementById('sv-val-width'); if (l) l.textContent = (calib.corridorWidth * 100).toFixed(0) + '%'; }
-    if (slSens)   { slSens.value   = calib.minConfidence * 100; var l = document.getElementById('sv-val-sens'); if (l) l.textContent = (calib.minConfidence * 100).toFixed(0) + '%'; }
-    if (slMeters) { slMeters.value = calib.physicalWidthMeters * 10; var l = document.getElementById('sv-val-meters'); if (l) l.textContent = calib.physicalWidthMeters.toFixed(1) + ' m'; }
-  }
-
-  function renderStatsUI() {
-    var kGreen = document.getElementById('sv-kpi-green');
-    var kDev = document.getElementById('sv-kpi-dev');
-    var kTotal = document.getElementById('sv-kpi-total');
-    if (kGreen) kGreen.textContent = Math.round(state.stats.timeInGreenMs / 1000) + 's';
-    if (kDev) kDev.textContent = state.stats.deviationsCount;
-    if (kTotal) kTotal.textContent = state.stats.totalFrames;
-
-    var tbody = document.getElementById('sv-event-tbody');
-    if (tbody) {
-      if (state.events.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:var(--sv-muted);">Sin registros de desviación</td></tr>';
-      } else {
-        tbody.innerHTML = state.events.map(function (ev) {
-          return '<tr><td><b>' + ev.tipo + '</b></td><td>' + ev.detalle + '</td><td style="white-space:nowrap;color:var(--sv-muted);">' + ev.hora + '</td></tr>';
-        }).join('');
-      }
-    }
-  }
-
-  function bindEvents() {
-    document.querySelectorAll('.sv-tab-btn').forEach(function (btn) {
-      btn.onclick = function () { switchTab(btn.getAttribute('data-tab')); };
+  /* ── Cambio de Pestañas (Escaneo, Calor, Rangos) ── */
+  function switchTab(tab) {
+    document.querySelectorAll('.sv-pill-btn').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-tab') === tab);
     });
 
-    var btnCam = document.getElementById('sv-btn-toggle-cam');
-    if (btnCam) btnCam.onclick = toggleCamera;
+    var viewScan = document.getElementById('sv-view-scan');
+    var viewHeat = document.getElementById('sv-view-heat');
+    var viewRang = document.getElementById('sv-view-rang');
 
-    var btnCal = document.getElementById('sv-btn-calib-center');
-    if (btnCal) btnCal.onclick = calibrateCenter;
+    if (viewScan) viewScan.style.display = tab === 'scan' ? 'block' : 'none';
+    if (viewHeat) viewHeat.style.display = tab === 'heat' ? 'block' : 'none';
+    if (viewRang) viewRang.style.display = tab === 'rang' ? 'block' : 'none';
 
-    // Sliders de calibración
-    var slCenter = document.getElementById('sv-cal-center');
-    if (slCenter) slCenter.oninput = function () { calib.centerX = slCenter.value / 100; saveCalib(); updateCalibUI(); };
+    if (tab === 'heat') setTimeout(renderHeatmap, 50);
+  }
 
-    var slWidth = document.getElementById('sv-cal-width');
-    if (slWidth) slWidth.oninput = function () { calib.corridorWidth = slWidth.value / 100; saveCalib(); updateCalibUI(); };
+  function bindUI() {
+    document.querySelectorAll('.sv-pill-btn').forEach(function (b) {
+      b.onclick = function () { switchTab(b.getAttribute('data-tab')); };
+    });
 
-    var slSens = document.getElementById('sv-cal-sens');
-    if (slSens) slSens.oninput = function () { calib.minConfidence = slSens.value / 100; saveCalib(); updateCalibUI(); };
+    var btnToggle = document.getElementById('sv-btn-toggle');
+    if (btnToggle) btnToggle.onclick = toggleCamera;
 
-    var slMeters = document.getElementById('sv-cal-meters');
-    if (slMeters) slMeters.oninput = function () { calib.physicalWidthMeters = slMeters.value / 10; saveCalib(); updateCalibUI(); };
+    var btnCalib = document.getElementById('sv-btn-calib');
+    if (btnCalib) btnCalib.onclick = calibrateZone;
+
+    var slWidth = document.getElementById('sv-rang-width');
+    if (slWidth) {
+      slWidth.value = calib.corridorWidth * 100;
+      slWidth.oninput = function () {
+        calib.corridorWidth = slWidth.value / 100;
+        saveCalib();
+        var l = document.getElementById('sv-rang-width-val');
+        if (l) l.textContent = slWidth.value + '%';
+      };
+    }
   }
 
   document.addEventListener('DOMContentLoaded', function () {
-    bindEvents();
-    updateCalibUI();
-    renderStatsUI();
-    setZone('gray', 'En espera · Presiona Iniciar Cámara');
+    bindUI();
+    updateStatus('gray', 'PERSONA NO DETECTADA');
   });
 
   global.ViaSeguraSmartVisionEngine = {
     startCamera: startCamera,
     stopCamera: stopCamera,
     toggleCamera: toggleCamera,
-    calibrateCenter: calibrateCenter,
-    switchTab: switchTab,
-    getState: function () { return state; }
+    calibrateZone: calibrateZone,
+    switchTab: switchTab
   };
 })(window);
