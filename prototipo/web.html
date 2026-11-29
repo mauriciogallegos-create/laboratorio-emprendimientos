@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
@@ -9,7 +9,32 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <link rel="stylesheet" href="css/prototipo.css">
+<!-- MediaPipe Pose para VíaSegura Smart Vision (procesamiento local, sin reconocimiento facial) -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
 <style>
+/* Smart Vision (Módulo de Innovación) */
+.sv-header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; padding:16px 20px; background:linear-gradient(135deg,#0F2A4A,#1a3a5c); border-radius:12px; margin-bottom:18px; color:#fff; }
+.sv-header-title { display:flex; align-items:center; gap:12px; }
+.sv-logo { font-size:28px; line-height:1; }
+.sv-header h2 { margin:0; font-size:18px; color:#fff; }
+.sv-header p { margin:2px 0 0; font-size:12px; color:#cbd5e1; }
+.sv-badges { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.sv-badge { padding:4px 10px; border-radius:999px; font-size:11px; font-weight:700; }
+.sv-badge-off { background:#64748b; color:#fff; }
+.sv-badge-on { background:#22c55e; color:#fff; }
+.sv-badge-warn { background:#f59e0b; color:#fff; }
+.sv-badge-danger { background:#ef4444; color:#fff; }
+.sv-badge-info { background:#3b82f6; color:#fff; }
+.sv-panels-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; }
+@media (max-width:900px) { .sv-panels-grid { grid-template-columns:1fr; } }
+.sv-calib-row { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; font-size:12px; }
+.sv-calib-row input[type="range"] { flex:1; max-width:160px; }
+#sv-event-log { max-height:175px; overflow-y:auto; font-size:12px; }
+.sv-event-row { padding:6px 8px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; gap:8px; }
+.sv-fall-alert { display:none; background:#fef2f2; border:2px solid #ef4444; color:#991b1b; border-radius:10px; padding:10px 14px; margin-bottom:12px; font-size:13px; font-weight:700; align-items:center; justify-content:space-between; gap:10px; }
+.sv-fall-alert.is-visible { display:flex; }
 /* Estilos exclusivos del panel web institucional */
 .web-frame { box-shadow: 0 12px 40px rgba(16,24,40,.12); }
 .web-sidebar { background: linear-gradient(180deg,#14304d 0%,#0f2740 100%); }
@@ -69,6 +94,190 @@ body.vs-authed #vs-login { display:none; }
 .vs-login-msg.show { display:block; }
 .vs-login-help { text-align:center; font-size:11px; color:var(--text-muted); margin-top:16px; }
 .web-nav-item.vs-logout { cursor:pointer; }
+
+/* ===== ESCÁNER DE TRAYECTORIA Y MOVIMIENTO (IA / CÁMARA 01) ===== */
+.cam-card.scanner-card {
+  grid-column: span 2;
+  border: 2px solid #2563eb;
+  box-shadow: 0 10px 30px rgba(37,99,235,0.18);
+}
+@media (max-width: 900px) {
+  .cam-card.scanner-card { grid-column: span 1; }
+}
+.vs-scanner-video-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16/9;
+  background: #040814;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.vs-scanner-video-wrap video {
+  display: none !important;
+  visibility: hidden;
+}
+.vs-scanner-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 1;
+}
+.vs-scanner-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px;
+}
+.vs-hud-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.vs-traffic-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(15, 23, 42, 0.88);
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+}
+.vs-lamp {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  opacity: 0.25;
+  transition: all 0.25s ease;
+  box-shadow: none;
+  display: inline-block;
+}
+.vs-lamp.lamp-green { background: #22c55e; }
+.vs-lamp.lamp-amber { background: #f59e0b; }
+.vs-lamp.lamp-red   { background: #ef4444; }
+
+.vs-lamp.active.lamp-green {
+  opacity: 1;
+  box-shadow: 0 0 14px #22c55e, 0 0 24px rgba(34, 197, 94, 0.85);
+  transform: scale(1.18);
+}
+.vs-lamp.active.lamp-amber {
+  opacity: 1;
+  box-shadow: 0 0 14px #f59e0b, 0 0 24px rgba(245, 158, 11, 0.85);
+  transform: scale(1.18);
+}
+.vs-lamp.active.lamp-red {
+  opacity: 1;
+  box-shadow: 0 0 16px #ef4444, 0 0 32px rgba(239, 68, 68, 0.95);
+  animation: lampBlink 0.4s infinite alternate ease-in-out;
+  transform: scale(1.22);
+}
+
+@keyframes lampBlink {
+  from { opacity: 0.35; transform: scale(1); filter: brightness(0.8); }
+  to   { opacity: 1;    transform: scale(1.25); filter: brightness(1.35); }
+}
+
+.vs-status-pill {
+  padding: 10px 22px;
+  border-radius: 999px;
+  font-weight: 900;
+  font-size: 14px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 4px 22px rgba(0,0,0,0.65);
+  backdrop-filter: blur(8px);
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.vs-status-pill.status-green {
+  background: rgba(22, 101, 52, 0.95);
+  color: #ecfdf5;
+  border: 2px solid #22c55e;
+  box-shadow: 0 0 24px rgba(34, 197, 94, 0.65);
+}
+.vs-status-pill.status-amber {
+  background: rgba(146, 64, 14, 0.95);
+  color: #fffbeb;
+  border: 2px solid #f59e0b;
+  box-shadow: 0 0 24px rgba(245, 158, 11, 0.65);
+}
+.vs-status-pill.status-red {
+  background: rgba(185, 28, 28, 0.98);
+  color: #ffffff;
+  border: 2px solid #ef4444;
+  box-shadow: 0 0 34px rgba(239, 68, 68, 0.85);
+  animation: pillDangerBlink 0.45s infinite alternate;
+}
+
+@keyframes pillDangerBlink {
+  from { box-shadow: 0 0 14px rgba(239,68,68,0.6); transform: scale(1); }
+  to   { box-shadow: 0 0 38px rgba(239,68,68,1), inset 0 0 18px rgba(255,255,255,0.5); transform: scale(1.06); }
+}
+
+.vs-hud-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: rgba(15, 23, 42, 0.88);
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #cbd5e1;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  backdrop-filter: blur(6px);
+}
+.vs-hud-telemetry {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.vs-hud-telemetry b {
+  color: #fff;
+  font-family: monospace;
+}
+
+.vs-scanner-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px 14px;
+  align-items: center;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.vs-test-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.vs-btn-test {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  cursor: pointer;
+  padding: 5px 11px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  transition: all 0.2s;
+}
+.vs-btn-test:hover { filter: brightness(1.1); transform: translateY(-1px); }
+.vs-btn-test.test-green { color: #16a34a; border-color: rgba(34,197,94,0.4); background: rgba(34,197,94,0.08); }
+.vs-btn-test.test-amber { color: #d97706; border-color: rgba(245,158,11,0.4); background: rgba(245,158,11,0.08); }
+.vs-btn-test.test-red   { color: #dc2626; border-color: rgba(239,68,68,0.4); background: rgba(239,68,68,0.08); }
 </style>
 </head>
 <body>
@@ -129,7 +338,6 @@ body.vs-authed #vs-login { display:none; }
           <button class="web-menu-btn" type="button" aria-label="Abrir menú" aria-expanded="false">&#9776;</button>
           <div><h2>Dashboard</h2><p class="body-sm">Arequipa · <span id="dash-scope">138 colegios</span> · Resumen de los últimos 7 días</p></div>
           <div class="web-topbar-actions">
-            <button class="theme-toggle" id="theme-toggle" title="Cambiar tema">🌙</button>
             <input class="input topbar-search" type="search" data-search data-bind="dash" placeholder="🔍 Buscar incidencia..." aria-label="Buscar en incidencias recientes">
             <div class="topbar-avatar">🏫</div>
           </div>
@@ -224,25 +432,116 @@ body.vs-authed #vs-login { display:none; }
       <main class="web-main">
         <div class="web-topbar">
           <button class="web-menu-btn" type="button" aria-label="Abrir menú" aria-expanded="false">&#9776;</button>
-          <div><h2>🎥 Directo</h2><p class="body-sm">2 cámaras institucionales (zonas comunes) + mapas de calor de salidas · Sin grabación de menores</p></div>
+          <div><h2>Monitoreo inteligente</h2><p class="body-sm">Análisis visual de movimiento y monitoreo perimetral · Sin reconocimiento facial ni grabación de menores</p></div>
           <div class="web-topbar-actions">
-            <div class="topbar-search">📡 <span id="cams-online">0</span> / <span id="cams-total">0</span> en línea</div>
+            <div class="topbar-search">📡 <span id="cams-online">0</span> / <span id="cams-total">0</span> conectadas</div>
             <button class="btn btn-primary btn-sm" style="width:auto;" id="btn-cam-start">▶ ACTIVAR VISTAS</button>
           </div>
         </div>
         <div class="web-content">
+          <!-- Encabezado Smart Vision (Módulo de Innovación) -->
+          <div class="sv-header">
+            <div class="sv-header-title">
+              <span class="sv-logo">👁️</span>
+              <div>
+                <h2>VíaSegura Smart Vision</h2>
+                <p>Escaneo corporal MediaPipe Pose e intensidad de movimiento local · Sin reconocimiento facial ni grabación</p>
+              </div>
+            </div>
+            <div class="sv-badges">
+              <span id="sv-status-badge" class="sv-badge sv-badge-off">SIN CÁMARA</span>
+              <span id="sv-pose-badge" class="sv-badge sv-badge-info">MediaPipe: Listo</span>
+              <span id="sv-esp-badge" class="sv-badge sv-badge-off">ESP32: Desconectado</span>
+            </div>
+          </div>
+
+          <!-- Banner de alerta de verificación (caída experimental / cambio brusco) -->
+          <div id="sv-fall-banner" class="sv-fall-alert" role="alert">
+            <span>⚠️ Cambio brusco o posible caída detectada — Verificar estudiante (requiere confirmación visual)</span>
+            <button type="button" class="btn btn-outline btn-sm" style="width:auto;" onclick="document.getElementById('sv-fall-banner').classList.remove('is-visible')">Marcar verificado</button>
+          </div>
+
+          <!-- Resumen superior de monitoreo -->
+          <div class="kpi-grid" style="margin-bottom:16px;">
+            <div class="kpi-card blue"><div class="kpi-number" id="mon-k-config">2</div><div class="kpi-label">Cámaras configuradas</div></div>
+            <div class="kpi-card green"><div class="kpi-number" id="mon-k-online">0</div><div class="kpi-label">Realmente conectadas</div></div>
+            <div class="kpi-card amber"><div class="kpi-number" id="mon-k-alerts">0</div><div class="kpi-label">Alertas activas</div></div>
+            <div class="kpi-card"><div class="kpi-number" id="mon-k-sys" style="font-size:16px;">En espera</div><div class="kpi-label">Estado del sistema</div></div>
+          </div>
+
           <div class="cam-grid" id="cam-grid"></div>
 
-          <div style="margin-top:22px; background:var(--surface); border-radius:var(--radius-card); padding:16px; box-shadow:var(--shadow); border-left:4px solid #2563eb;">
-            <div style="font-size:14px; font-weight:700; margin-bottom:6px;">ℹ️ Privacidad y monitoreo de salidas</div>
+          <!-- Panel de Calibración, Modos ESP32 e Historial Smart Vision -->
+          <div class="sv-panels-grid">
+            <div class="card">
+              <h3 style="font-size:15px; font-weight:700; margin:0 0 10px;">🎯 Calibración Smart Vision y Modo ESP32</h3>
+              <div class="sv-calib-row">
+                <label for="sv-cal-tol">Tolerancia corredor (<b id="sv-cal-tol-val">18%</b>)</label>
+                <input type="range" id="sv-cal-tol" min="8" max="35" value="18">
+              </div>
+              <div class="sv-calib-row">
+                <label for="sv-cal-conf">Confianza mínima (<b id="sv-cal-conf-val">60%</b>)</label>
+                <input type="range" id="sv-cal-conf" min="30" max="90" value="60">
+              </div>
+              <div class="sv-calib-row">
+                <label for="sv-cal-time">Confirmar desvío (<b id="sv-cal-time-val">2.0 s</b>)</label>
+                <input type="range" id="sv-cal-time" min="1" max="6" step="0.5" value="2">
+              </div>
+              <div class="sv-calib-row">
+                <label for="sv-cal-meters">Ancho físico opcional (m)</label>
+                <input type="number" id="sv-cal-meters" class="input" placeholder="Sin calibrar" min="0.5" max="20" step="0.5" style="max-width:120px; padding:4px 8px; font-size:12px;">
+              </div>
+              <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:10px;">
+                <div style="font-size:12px; font-weight:700; margin-bottom:6px;">🔌 Modo de operación del ESP32 (MQTT):</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary btn-sm" style="width:auto;" onclick="vsSetEsp32Mode('gps', this)">📍 Modo GPS</button>
+                  <button type="button" class="btn btn-outline btn-sm" style="width:auto;" onclick="vsSetEsp32Mode('smart_vision', this)">👁️ Modo Smart Vision</button>
+                  <button type="button" class="btn btn-outline btn-sm" style="width:auto;" onclick="vsSetEsp32Mode('estacion', this)">🏫 Modo Estación</button>
+                </div>
+                <div id="sv-esp-mode-status" class="body-sm" style="margin-top:6px;">Modo actual: <b>GPS</b> (SOS mantiene prioridad máxima)</div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <h3 style="font-size:15px; font-weight:700; margin:0;">📋 Historial de eventos Smart Vision</h3>
+                <span class="body-sm" id="sv-conf-label">Confianza: Sin detección</span>
+              </div>
+              <div id="sv-event-log">
+                <div class="sv-event-row"><span style="color:var(--text-muted);">Esperando inicio de cámara…</span><span>—</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Apartado independiente: Modo Demostración -->
+          <div class="card" id="vs-demo-mode-card" style="margin-top:18px; border:1px dashed var(--warning); background:var(--warning-bg);">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+              <div>
+                <h3 style="font-size:15px; font-weight:700; margin:0;">🧪 Modo demostración (Simulación académica)</h3>
+                <p class="body-sm" style="margin:2px 0 0;">Los estados generados aquí son simulados y NO crean emergencias reales ni modifican registros de producción.</p>
+              </div>
+              <label style="display:flex; align-items:center; gap:6px; font-size:13px; font-weight:700; cursor:pointer;">
+                <input type="checkbox" id="vs-demo-toggle"> Activar modo demostración
+              </label>
+            </div>
+            <div id="vs-demo-controls" style="display:none; gap:8px; flex-wrap:wrap; align-items:center;">
+              <button type="button" class="vs-btn-test test-green" id="btn-sim-green">🟢 En ruta (Simulado)</button>
+              <button type="button" class="vs-btn-test test-amber" id="btn-sim-amber">🟡 Desviado (Simulado)</button>
+              <button type="button" class="vs-btn-test test-red" id="btn-sim-red">🔴 Fuera de zona (Simulado)</button>
+            </div>
+          </div>
+
+          <div style="margin-top:22px; background:var(--surface); border-radius:var(--radius-card); padding:16px; box-shadow:var(--shadow);">
+            <div style="font-size:14px; font-weight:700; margin-bottom:6px;">ℹ️ Cómo funcionan estas cámaras</div>
             <p class="body-sm" style="line-height:1.6; margin:0;">
-              Por protección de menores, <b>no se graban ni muestran alumnos</b> en video. El panel usa <b>2 cámaras institucionales</b>
-              orientadas a <b>zonas comunes/exteriores</b> (acceso y perímetro) y <b>mapas de calor</b> para analizar la
-              <b>salida de estudiantes</b> de forma agregada (sin identificación individual).
-              <br><br>
-              <b>Cámara 01–02:</b> feed institucional (HLS/RTSP configurable con <code>VS_CAMERA1_STREAM</code> / <code>vs_cam2_stream</code>).
-              <b>Salidas 1 y 2:</b> mapas de calor de afluencia en cada salida del colegio.
-              <b>Flujo combinado / Afluencia:</b> resumen agregado para gestión de salida segura.
+              <b>Cámara 01</b> es un <b>feed real</b>: usa la cámara del dispositivo — <b>laptop, celular o tablet</b> — vía <code>getUserMedia</code>.
+              En celular pide primero la <b>cámara trasera</b>; si no existe (laptop/escritorio) usa <b>cualquier webcam</b> del equipo.
+              Para verla, pulsa <b>▶ INICIAR CÁMARAS</b> y acepta el permiso. Si el navegador no permite la cámara
+              (por ejemplo abriendo el archivo en <code>file://</code>), aparece el botón <b>📷 Usar cámara de este equipo</b>,
+              que abre la cámara del sistema. <b>Cámaras 02–03</b> usan <b>HLS en vivo</b>
+              (stream público de prueba) y <b>04</b> es el mapa en vivo con la posición de los estudiantes.
+              En producción, cada tarjeta se sustituye por la URL <code>HLS/RTSP</code> de la cámara IP del colegio
+              (NVR o servidor de streaming), sin cambiar el panel.
             </p>
           </div>
 
@@ -264,10 +563,8 @@ body.vs-authed #vs-login { display:none; }
                 <tr><td>ESP32 · ViaSegura-Wear-A1</td><td>Puerta principal</td><td><span class="chip chip-green">En línea</span></td><td>-42 dBm</td><td>88 %</td><td>Ahora</td></tr>
                 <tr><td>ESP32 · ViaSegura-Wear-B2</td><td>Patio central</td><td><span class="chip chip-green">En línea</span></td><td>-58 dBm</td><td>74 %</td><td>Hace 3 s</td></tr>
                 <tr><td>ESP32 · ESP32-BLE-3C</td><td>Ruta · Calle Echevarria 201</td><td><span class="chip chip-amber">Sin señal</span></td><td>—</td><td>12 %</td><td>Hace 8 min</td></tr>
-                <tr><td>Cámara 01 · Acceso exterior</td><td>Zona común / acceso</td><td><span class="chip chip-green">En línea</span></td><td>—</td><td>—</td><td>Ahora</td></tr>
-                <tr><td>Cámara 02 · Perímetro</td><td>Zona común / perímetro</td><td><span class="chip chip-green">En línea</span></td><td>—</td><td>—</td><td>Ahora</td></tr>
-                <tr><td>Mapa calor · Salida 1</td><td>Salida principal</td><td><span class="chip chip-green">Activo</span></td><td>—</td><td>—</td><td>Ahora</td></tr>
-                <tr><td>Mapa calor · Salida 2</td><td>Salida secundaria</td><td><span class="chip chip-green">Activo</span></td><td>—</td><td>—</td><td>Ahora</td></tr>
+                <tr><td>Cámara 02 · HLS</td><td>Pasillo A</td><td><span class="chip chip-green">En línea</span></td><td>—</td><td>—</td><td>Ahora</td></tr>
+                <tr><td>Cámara 03 · HLS</td><td>Sede / entrada</td><td><span class="chip chip-green">En línea</span></td><td>—</td><td>—</td><td>Ahora</td></tr>
                 <tr class="table-empty"><td colspan="6">Sin dispositivos que coincidan con el filtro.</td></tr>
               </table>
             </div>
@@ -589,6 +886,29 @@ body.vs-authed #vs-login { display:none; }
               </table>
             </div>
           </div>
+
+          <!-- Administración de Tarjetas RFID -->
+          <h3 style="font-size:16px; font-weight:700; margin:24px 0 12px;">💳 Administración de Tarjetas RFID</h3>
+          <div class="card" style="padding:16px; margin-bottom:20px;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+              <input id="rfid-uid-in" class="input" style="max-width:170px;" placeholder="UID (ej. A1:B2:C3:D4)">
+              <input id="rfid-est-in" class="input" style="max-width:200px;" placeholder="ID / Nombre estudiante">
+              <button type="button" class="btn btn-primary btn-sm" style="width:auto;" onclick="vsRfidAdd()">+ Vincular tarjeta</button>
+            </div>
+            <div class="table-wrap">
+              <table class="web-table" id="vs-rfid-table" style="width:100%;">
+                <tr><th>UID Tarjeta</th><th>Estudiante</th><th>Estado</th><th>Último registro (Lima)</th><th>Acciones</th></tr>
+              </table>
+            </div>
+          </div>
+
+          <!-- Historial de Emergencias -->
+          <h3 style="font-size:16px; font-weight:700; margin:24px 0 12px;">🚨 Historial de Emergencias SOS</h3>
+          <div class="table-wrap">
+            <table class="web-table" id="vs-emerg-table" style="width:100%;">
+              <tr><th>ID</th><th>Origen / Estudiante</th><th>Ubicación</th><th>Hora (America/Lima)</th><th>Estado</th><th>Gestión</th></tr>
+            </table>
+          </div>
         </div>
       </main>
       <div class="sidebar-backdrop"></div>
@@ -618,70 +938,11 @@ body.vs-authed #vs-login { display:none; }
           <p class="body-sm" style="margin:10px 0 0; text-align:center;" id="det-dir">📍 Arequipa</p>
         </div>
       </main>
-    
-    <!-- MONITOREO FUERA DE COLEGIO -->
-    <div id="monitoreo" class="web-frame">
-      <aside class="web-sidebar">
-        <div class="web-sidebar-logo"><div><h2>🛡️ VíaSegura</h2><small>Panel Institucional</small></div><button class="web-sidebar-close">&times;</button></div>
-        <div class="web-nav-item">📊 Dashboard</div>
-        <div class="web-nav-item">🎥 Directo <span class="nav-live-dot"></span></div>
-        <div class="web-nav-item">👥 Estudiantes</div>
-        <div class="web-nav-item">👨‍🏫 Profesores</div>
-        <div class="web-nav-item">⚠️ Incidencias</div>
-        <div class="web-nav-item">📍 Zonas de riesgo</div>
-        <div class="web-nav-item">📌 Puntos seguros</div>
-        <div class="web-nav-item active">🛰️ Monitoreo Fuera</div>
-        <div class="web-nav-item">⚙️ Configuración</div>
-        <div style="flex:1;"></div>
-        <div class="web-nav-item" style="border-top:1px solid rgba(255,255,255,.1); margin-top:16px;">🚪 Cerrar sesión</div>
-      </aside>
-      <main class="web-main">
-        <div class="web-topbar">
-          <button class="web-menu-btn">&#9776;</button>
-          <div><h2>🛰️ Monitoreo Fuera de Colegio</h2><p class="body-sm">Geocercas, cruces, movimiento y alertas</p></div>
-          <div class="web-topbar-actions"></div>
-        </div>
-        <div class="web-content">
-          <div class="kpi-grid" id="mon-kpis">
-            <div class="kpi-card"><div class="kpi-number" id="mon-fuera">—</div><div class="kpi-label">Fuera de geocerca</div></div>
-            <div class="kpi-card amber"><div class="kpi-number" id="mon-dist">—</div><div class="kpi-label">Distancia al colegio</div></div>
-            <div class="kpi-card red"><div class="kpi-number" id="mon-riesgo">—</div><div class="kpi-label">Nivel de riesgo</div></div>
-            <div class="kpi-card green"><div class="kpi-number" id="mon-alertas">0</div><div class="kpi-label">Alertas</div></div>
-          </div>
-          <div class="panel-grid map-side">
-            <div>
-              <h3 style="font-size:16px; font-weight:700; margin-bottom:6px;">Mapa de geolocalización y riesgo</h3>
-              <p class="body-sm" style="margin:0 0 10px;">Riesgo por alejamiento del alumno (GPS) y rutas de referencia. Monitoreo activo <b>solo fuera</b> del perímetro.</p>
-              <div class="web-map" id="map-mon" style="height:440px;"></div>
-              <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;font-size:12px;align-items:center;">
-                <span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#22c55e;margin-right:4px;vertical-align:middle;"></span>Bajo (≤150m)</span>
-                <span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#f59e0b;margin-right:4px;vertical-align:middle;"></span>Medio (150–500m)</span>
-                <span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#ef4444;margin-right:4px;vertical-align:middle;"></span>Alto (&gt;500m)</span>
-                <span><span style="display:inline-block;width:14px;height:3px;background:#3b82f6;margin-right:4px;vertical-align:middle;"></span>Rutas ref.</span>
-              </div>
-            </div>
-            <div>
-              <h3 style="font-size:16px; font-weight:700; margin-bottom:12px;">Estado y alertas</h3>
-              <div id="mon-status" style="background:var(--surface); border-radius:var(--radius-card); padding:14px; box-shadow:var(--shadow); margin-bottom:10px; font-size:13px;">
-                <div><b>Estado GPS:</b> <span id="mon-gps-state">Esperando ubicación…</span></div>
-                <div style="margin-top:6px;"><b>Velocidad:</b> <span id="mon-speed">—</span></div>
-                <div style="margin-top:6px;"><b>Última actualización:</b> <span id="mon-last">—</span></div>
-                <div style="margin-top:6px;"><b>Monitoreo:</b> <span id="mon-mode">Solo fuera del perímetro</span></div>
-              </div>
-              <div id="mon-alert-list" style="background:var(--surface); border-radius:var(--radius-card); padding:16px; box-shadow:var(--shadow); min-height:180px; max-height:280px; overflow:auto; font-size:13px;">Sin alertas</div>
-            </div>
-          </div>
-        </div>
-      </main>
-      <div class="sidebar-backdrop"></div>
     </div>
+
   </div>
 </div>
 
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="js/firebase-config.js"></script>
 <script src="js/institutions-data.js"></script>
 <script src="js/safe-points-data.js"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -808,18 +1069,12 @@ document.addEventListener("DOMContentLoaded", function() {
   function horaRep(p) { return pad2(p.hh) + ':' + pad2(p.mm); }
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 
-  // Cámaras del panel. type: 'user' (getUserMedia, feed REAL del dispositivo),
-  // 'hls' (stream público de prueba), 'map' (mapa en vivo).
-  // 2 cámaras institucionales (zonas comunes, sin grabación de menores) + mapas de calor de salidas
+  // Cámaras del panel. type: 'scanner' (Escáner IA de movimiento y ruta),
+  // 'hls' (stream público de prueba), 'heatmap' (mapa de calor de salidas).
   const CAMS = [
-    { id:'cam1', name:'Cámara 01 · Acceso exterior (zona común)', type:'hls', badge:'EN VIVO', badgeCls:'live',
-      src: (window.VS_CAMERA1_STREAM || localStorage.getItem('vs_cam1_stream') || 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8') },
-    { id:'cam2', name:'Cámara 02 · Perímetro (zona común)', type:'hls', badge:'EN VIVO', badgeCls:'live',
-      src: (window.VS_CAMERA2_STREAM || localStorage.getItem('vs_cam2_stream') || 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8') },
-    { id:'cam3', name:'Mapa de calor · Salida 1 (Principal)', type:'heatmap', badge:'CALOR', badgeCls:'hls', exit:'Salida 1', seed:1 },
-    { id:'cam4', name:'Mapa de calor · Salida 2 (Secundaria)', type:'heatmap', badge:'CALOR', badgeCls:'hls', exit:'Salida 2', seed:2 },
-    { id:'cam5', name:'Mapa de calor · Flujo combinado de salidas', type:'heatmap', badge:'CALOR', badgeCls:'hls', exit:'Combinado', seed:3 },
-    { id:'cam6', name:'Mapa de calor · Afluencia por horario', type:'heatmap', badge:'CALOR', badgeCls:'hls', exit:'Horario', seed:4 }
+    { id:'cam1', name:'Cámara 01 · Análisis visual de movimiento y trayectoria', type:'scanner', badge:'ANÁLISIS MOVIMIENTO', badgeCls:'live' },
+    { id:'cam2', name:'Cámara 02 · Monitoreo perimetral (zona común)', type:'hls', badge:'PERÍMETRO', badgeCls:'hls',
+      src: (window.VS_CAMERA2_STREAM || localStorage.getItem('vs_cam2_stream') || '') }
   ];
 
   const maps = [];
@@ -829,91 +1084,98 @@ document.addEventListener("DOMContentLoaded", function() {
   // apikey y OSM devuelve 403 desde file://).
   // -------------------------------------------------------------------------
   function baseTiles() {
+    if (!window.L || typeof L.tileLayer !== 'function') return null;
     return L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
       maxZoom: 19,
-      attribution: 'Tiles &copy; <a href="https://www.esri.com/">Esri</a> &mdash; Source: Esri, HERE, Garmin, FAO, NOAA, USGS, OpenStreetMap contributors'
+      attribution: 'Tiles &copy; Esri'
     });
   }
 
   function initMap(el, zoom, mode) {
-    if (!el || !window.L) return null;
-    el.innerHTML = '';
-    el.style.background = '#eef2f6';
-    const map = L.map(el, { scrollWheelZoom: false, zoomControl: true }).setView(CENTER, zoom);
-    const tiles = baseTiles().addTo(map);
+    if (!el || !window.L || typeof L.map !== 'function') return null;
+    try {
+      el.innerHTML = '';
+      el.style.background = '#eef2f6';
+      const map = L.map(el, { scrollWheelZoom: false, zoomControl: true }).setView(CENTER, zoom);
+      const tiles = baseTiles();
+      if (tiles) tiles.addTo(map);
 
-    // Latencia real de los tiles (prueba de que el mapa carga de verdad).
-    let t0 = Date.now();
-    tiles.on('loading', function(){ t0 = Date.now(); });
-    tiles.on('load', function(){
-      const el2 = document.getElementById('tile-latency');
-      if (el2) el2.textContent = (Date.now() - t0) + ' ms';
-    });
-
-    let heat = null;
-    if (mode === 'heat') {
-      heat = L.heatLayer(HEAT, {
-        radius: 24, blur: 18, maxZoom: 17, minOpacity: 0.35,
-        gradient: { 0.2:'#22c55e', 0.5:'#f59e0b', 1:'#ef4444' }
-      }).addTo(map);
-      // Encuadra sobre los reportes reales de la región (colegios de la app).
-      if (HEAT_BOUNDS && HEAT_BOUNDS.isValid()) {
-        try { map.fitBounds(HEAT_BOUNDS, { padding: [12, 12], maxZoom: 12 }); } catch (e) {}
+      let heat = null;
+      if (mode === 'heat' && typeof L.heatLayer === 'function') {
+        try {
+          heat = L.heatLayer(HEAT, {
+            radius: 24, blur: 18, maxZoom: 17, minOpacity: 0.35,
+            gradient: { 0.2:'#22c55e', 0.5:'#f59e0b', 1:'#ef4444' }
+          }).addTo(map);
+          if (HEAT_BOUNDS && typeof HEAT_BOUNDS.isValid === 'function' && HEAT_BOUNDS.isValid()) {
+            try { map.fitBounds(HEAT_BOUNDS, { padding: [12, 12], maxZoom: 12 }); } catch (e) {}
+          }
+        } catch(e) {}
+      } else if (mode === 'marker' && DETAIL) {
+        try {
+          map.setView([DETAIL.lat, DETAIL.lng], 16);
+          L.marker([DETAIL.lat, DETAIL.lng]).addTo(map)
+            .bindPopup('<b>' + esc(DETAIL.cat.emoji + ' ' + DETAIL.cat.label) + '</b><br>' + esc(DETAIL.inst.address + ', ' + DETAIL.inst.district));
+        } catch(e) {}
       }
-    } else if (mode === 'marker' && DETAIL) {
-      map.setView([DETAIL.lat, DETAIL.lng], 16);
-      L.marker([DETAIL.lat, DETAIL.lng]).addTo(map)
-        .bindPopup('<b>' + esc(DETAIL.cat.emoji + ' ' + DETAIL.cat.label) + '</b><br>' + esc(DETAIL.inst.address + ', ' + DETAIL.inst.district));
-    }
 
-    maps.push({ map: map, tiles: tiles, mode: mode, el: el, heat: heat });
-    return map;
+      maps.push({ map: map, tiles: tiles, mode: mode, el: el, heat: heat });
+      return map;
+    } catch(err) {
+      console.warn('Map init ignored:', err);
+      return null;
+    }
   }
 
-  // Inicializa todos los mapas declarados en el HTML.
-  document.querySelectorAll('.web-map[data-map]').forEach(function(el) {
-    const zoom = el.id === 'map-det' ? 16 : 11;
-    initMap(el, zoom, el.getAttribute('data-map'));
-  });
+  try {
+    document.querySelectorAll('.web-map[data-map]').forEach(function(el) {
+      const zoom = el.id === 'map-det' ? 16 : 11;
+      initMap(el, zoom, el.getAttribute('data-map'));
+    });
+  } catch(e) {}
 
   // Puntos seguros y cámaras en el mapa de incidencias (capas conmutables).
-  const incEntry = maps.find(function(m){ return m.el.id === 'map-inc'; });
+  const incEntry = maps.find(function(m){ return m.el && m.el.id === 'map-inc'; });
   let poiLayer = null, camLayer = null;
   function buildPoiLayer() {
-    const g = L.layerGroup();
-    const withReports = {};
-    let n = 0;
-    REPORTS.forEach(function (p) { withReports[p.inst.id] = 1; });
-    // De más cercano a menos cercano al área metropolitana: los POI del
-    // centro (donde está el mapa) quedan visibles antes de agotar el cupo.
-    INSTS.slice().sort(function (a, b) {
-      return havM(MAIN.lat, MAIN.lng, a.lat, a.lng) - havM(MAIN.lat, MAIN.lng, b.lat, b.lng);
-    }).forEach(function (inst) {
-      if (!withReports[inst.id]) return;
-      (SAFEPTS[inst.id] || []).forEach(function (p) {
-        if (n >= 150) return;
-        n++;
-        L.marker([p.lat, p.lng], { icon: L.divIcon({
-          className:'', iconSize:[28,28], iconAnchor:[14,28],
-          html:'<div style="font-size:22px; filter:drop-shadow(0 1px 2px rgba(0,0,0,.35));">'+(POI_ICON[p.type]||'📍')+'</div>'
-        })}).addTo(g).bindPopup('<b>'+esc(p.name)+'</b><br>'+esc(POI_LABEL[p.type]||'Punto seguro')+' · '+p.meters+' m<br><span style="opacity:.75;">Ruta de '+esc(inst.name.slice(0,34))+'</span>');
+    if (!window.L || typeof L.layerGroup !== 'function') return null;
+    try {
+      const g = L.layerGroup();
+      const withReports = {};
+      let n = 0;
+      REPORTS.forEach(function (p) { withReports[p.inst.id] = 1; });
+      INSTS.slice().sort(function (a, b) {
+        return havM(MAIN.lat, MAIN.lng, a.lat, a.lng) - havM(MAIN.lat, MAIN.lng, b.lat, b.lng);
+      }).forEach(function (inst) {
+        if (!withReports[inst.id]) return;
+        (SAFEPTS[inst.id] || []).forEach(function (p) {
+          if (n >= 150) return;
+          n++;
+          L.marker([p.lat, p.lng], { icon: L.divIcon({
+            className:'', iconSize:[28,28], iconAnchor:[14,28],
+            html:'<div style="font-size:22px; filter:drop-shadow(0 1px 2px rgba(0,0,0,.35));">'+(POI_ICON[p.type]||'📍')+'</div>'
+          })}).addTo(g).bindPopup('<b>'+esc(p.name)+'</b><br>'+esc(POI_LABEL[p.type]||'Punto seguro')+' · '+p.meters+' m');
+        });
       });
-    });
-    return g;
+      return g;
+    } catch(e) { return null; }
   }
   function buildCamLayer() {
-    const g = L.layerGroup();
-    [INSTS[0], INSTS[1], INSTS[2]].filter(Boolean).forEach(function(inst, i) {
-      L.marker([inst.lat, inst.lng], { icon: L.divIcon({
-        className:'', iconSize:[26,26], iconAnchor:[13,26],
-        html:'<div style="font-size:20px; filter:drop-shadow(0 1px 2px rgba(0,0,0,.35));">🎥</div>'
-      })}).addTo(g).bindPopup('<b>Cámara 0'+(i+1)+'</b><br>'+esc(inst.name.slice(0,36))+'<br><span style="opacity:.75;">'+esc(inst.district)+'</span>');
-    });
-    return g;
+    if (!window.L || typeof L.layerGroup !== 'function') return null;
+    try {
+      const g = L.layerGroup();
+      [INSTS[0], INSTS[1], INSTS[2]].filter(Boolean).forEach(function(inst, i) {
+        L.marker([inst.lat, inst.lng], { icon: L.divIcon({
+          className:'', iconSize:[26,26], iconAnchor:[13,26],
+          html:'<div style="font-size:20px; filter:drop-shadow(0 1px 2px rgba(0,0,0,.35));">🎥</div>'
+        })}).addTo(g).bindPopup('<b>Cámara 0'+(i+1)+'</b><br>'+esc(inst.name.slice(0,36)));
+      });
+      return g;
+    } catch(e) { return null; }
   }
   function wireToggle(btnId, getLayer) {
     const btn = document.getElementById(btnId);
-    if (!btn || !incEntry) return;
+    if (!btn || !incEntry || !incEntry.map) return;
     btn.addEventListener('click', function() {
       const on = btn.getAttribute('aria-pressed') === 'true';
       btn.setAttribute('aria-pressed', on ? 'false' : 'true');
@@ -923,16 +1185,17 @@ document.addEventListener("DOMContentLoaded", function() {
       if (on) incEntry.map.removeLayer(layer); else layer.addTo(incEntry.map);
     });
   }
-  wireToggle('heat-toggle', function(){ return incEntry ? incEntry.heat : null; });
-  wireToggle('pois-toggle', function(){ if(!poiLayer) poiLayer = buildPoiLayer(); return poiLayer; });
-  wireToggle('cams-toggle', function(){ if(!camLayer) camLayer = buildCamLayer(); return camLayer; });
+  try {
+    wireToggle('heat-toggle', function(){ return incEntry ? incEntry.heat : null; });
+    wireToggle('pois-toggle', function(){ if(!poiLayer) poiLayer = buildPoiLayer(); return poiLayer; });
+    wireToggle('cams-toggle', function(){ if(!camLayer) camLayer = buildCamLayer(); return camLayer; });
+  } catch(e) {}
 
-  // Recalcular tamaño al rotar/cambiar ancho.
   let resizeTimer;
   window.addEventListener('resize', function() {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function() {
-      maps.forEach(function(m){ m.map.invalidateSize(); });
+      maps.forEach(function(m){ if (m.map) m.map.invalidateSize(); });
     }, 150);
   });
 
@@ -1042,15 +1305,770 @@ document.addEventListener("DOMContentLoaded", function() {
       });
   }
 
+  // =========================================================================
+  // ESCÁNER IA DE TRAYECTORIA Y MOVIMIENTO (CÁMARA 01)
+  // =========================================================================
+  let scannerState = {
+    active: false,
+    stream: null,
+    animId: null,
+    calibratedCenter: 0.50,
+    currentX: 0.50,
+    smoothedX: 0.50,
+    deviationMeters: '0.00',
+    zone: 'green', // 'green' | 'amber' | 'red'
+    simulated: false,
+    simTargetX: 0.50,
+    prevFrameData: null,
+    lastEmergencyTs: 0
+  };
+
+  function playScannerAudio(isDanger) {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      if (isDanger) {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(840, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(320, ctx.currentTime + 0.32);
+        gain.gain.setValueAtTime(0.35, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.32);
+        osc.start(ctx.currentTime);
+        osc.stop(ctx.currentTime + 0.32);
+      } else {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(540, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(700, ctx.currentTime + 0.16);
+        gain.gain.setValueAtTime(0.18, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.16);
+        osc.start(ctx.currentTime);
+        osc.stop(ctx.currentTime + 0.16);
+      }
+    } catch(e) {}
+  }
+
+  function startScannerCam(onSuccess, onError) {
+    const video = document.getElementById('vs-scanner-video');
+    const prompt = document.getElementById('vs-scanner-prompt');
+    const canvas = document.getElementById('vs-scanner-canvas');
+    const st = document.getElementById('st-cam1');
+    const btnToggle = document.getElementById('btn-scanner-toggle');
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (st) st.textContent = 'Cámara no soportada en este entorno. Usando modo simulación.';
+      if (prompt) prompt.style.display = 'none';
+      scannerState.simulated = true;
+      if (video && canvas) initScannerLoop(video, canvas);
+      if (onError) onError('No getUserMedia');
+      return;
+    }
+
+    if (st) st.textContent = 'Solicitando acceso a la cámara…';
+
+    navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
+    })
+    .catch(function() {
+      return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    })
+    .then(function(stream) {
+      scannerState.stream = stream;
+      scannerState.active = true;
+      if (video) {
+        video.srcObject = stream;
+        video.play().catch(function(){});
+      }
+      if (prompt) prompt.style.display = 'none';
+      if (st) st.innerHTML = '<b style="color:#16a34a">● En vivo</b> (Análisis visual de movimiento activo · Sin reconocimiento facial)';
+      if (btnToggle) btnToggle.textContent = '⏹ DETENER CÁMARA';
+      scannerState.simulated = false;
+
+      video.onloadedmetadata = function() {
+        if (canvas) {
+          canvas.width = video.videoWidth || 640;
+          canvas.height = video.videoHeight || 360;
+        }
+        initScannerLoop(video, canvas);
+      };
+      if (video.videoWidth) {
+        if (canvas) {
+          canvas.width = video.videoWidth || 640;
+          canvas.height = video.videoHeight || 360;
+        }
+        initScannerLoop(video, canvas);
+      }
+      if (onSuccess) onSuccess(stream);
+    })
+    .catch(function(err) {
+      if (st) st.innerHTML = '<b style="color:#ef4444">⚠ Sin permiso</b> (Usa los botones de simulación abajo)';
+      if (prompt) {
+        prompt.innerHTML =
+          '<div style="font-size:32px;margin-bottom:6px;">⚠️</div>' +
+          '<b style="color:#fff;">Cámara bloqueada o en file://</b>' +
+          '<p class="body-sm" style="color:#cbd5e1;margin:6px 0 14px;">Puedes pulsar los botones <b>🟢 En Ruta</b>, <b>🟡 Desviado</b> y <b>🔴 Fuera</b> abajo para la demostración interactiva.</p>' +
+          '<button class="btn btn-primary btn-sm" id="btn-prompt-retry" style="width:auto;">Reintentar permiso</button>';
+        const retryBtn = document.getElementById('btn-prompt-retry');
+        if (retryBtn) retryBtn.addEventListener('click', function(){ startScannerCam(); });
+      }
+      scannerState.simulated = true;
+      if (video && canvas) initScannerLoop(video, canvas);
+      if (onError) onError(err);
+    });
+  }
+
+  function stopScannerCam() {
+    if (scannerState.stream) {
+      scannerState.stream.getTracks().forEach(function(t){ t.stop(); });
+      scannerState.stream = null;
+    }
+    scannerState.active = false;
+    const btnToggle = document.getElementById('btn-scanner-toggle');
+    const prompt = document.getElementById('vs-scanner-prompt');
+    const st = document.getElementById('st-cam1');
+    if (btnToggle) btnToggle.textContent = '▶ INICIAR CÁMARA';
+    if (prompt) prompt.style.display = 'flex';
+    if (st) st.innerHTML = '<b style="color:#94a3b8">⏸ En pausa</b> (pulsa Iniciar para activar cámara)';
+  }
+
+  function initScannerLoop(video, canvas) {
+    if (scannerState.animId) cancelAnimationFrame(scannerState.animId);
+    
+    const ctx = canvas.getContext('2d');
+    const offCanvas = document.createElement('canvas');
+    offCanvas.width = 120;
+    offCanvas.height = 90;
+    const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+    // Canvas térmico para convertir la cámara en un Mapa de Calor FLIR en tiempo real
+    const heatCanvas = document.createElement('canvas');
+    heatCanvas.width = 120;
+    heatCanvas.height = 90;
+    const heatCtx = heatCanvas.getContext('2d');
+    const heatImg = heatCtx.createImageData(120, 90);
+    const heatBuffer = new Float32Array(120 * 90);
+    let hasLiveHeatFrame = false;
+
+    // Paleta térmica Ironbow (256 niveles: Azul frío -> Púrpura -> Rojo -> Naranja -> Amarillo -> Blanco)
+    const thermalLUT = new Uint8ClampedArray(256 * 3);
+    (function buildThermalLUT() {
+      const stops = [
+        { p: 0.00, r: 4,   g: 8,   b: 30  },
+        { p: 0.22, r: 28,  g: 22,  b: 92  },
+        { p: 0.42, r: 126, g: 34,  b: 206 },
+        { p: 0.60, r: 220, g: 38,  b: 38  },
+        { p: 0.78, r: 249, g: 115, b: 22  },
+        { p: 0.90, r: 250, g: 204, b: 21  },
+        { p: 1.00, r: 255, g: 255, b: 255 }
+      ];
+      for (let i = 0; i < 256; i++) {
+        const t = i / 255;
+        let s0 = stops[0], s1 = stops[stops.length - 1];
+        for (let k = 0; k < stops.length - 1; k++) {
+          if (t >= stops[k].p && t <= stops[k + 1].p) {
+            s0 = stops[k]; s1 = stops[k + 1]; break;
+          }
+        }
+        const f = (s1.p === s0.p) ? 0 : (t - s0.p) / (s1.p - s0.p);
+        thermalLUT[i * 3]     = Math.round(s0.r + (s1.r - s0.r) * f);
+        thermalLUT[i * 3 + 1] = Math.round(s0.g + (s1.g - s0.g) * f);
+        thermalLUT[i * 3 + 2] = Math.round(s0.b + (s1.b - s0.b) * f);
+      }
+    })();
+
+    let oldZone = 'green';
+
+    function tick() {
+      scannerState.animId = requestAnimationFrame(tick);
+      if (!video) return;
+
+      const vw = video.videoWidth || 640;
+      const vh = video.videoHeight || 360;
+      if (canvas.width !== vw || canvas.height !== vh) {
+        canvas.width = vw;
+        canvas.height = vh;
+      }
+
+      const w = canvas.width;
+      const h = canvas.height;
+      hasLiveHeatFrame = false;
+
+      // 1. ANÁLISIS DE VISIÓN ARTIFICIAL Y SÍNTESIS DE MAPA DE CALOR EN VIVO
+      if (!scannerState.simulated && video.readyState >= 2) {
+        try {
+          offCtx.save();
+          offCtx.scale(-1, 1);
+          offCtx.drawImage(video, -120, 0, 120, 90);
+          offCtx.restore();
+
+          const img = offCtx.getImageData(0, 0, 120, 90);
+          const data = img.data;
+          const prev = scannerState.prevFrameData;
+          const hData = heatImg.data;
+
+          let sumX = 0;
+          let sumWeight = 0;
+
+          for (let y = 0; y < 90; y++) {
+            for (let x = 0; x < 120; x++) {
+              const pIdx = y * 120 + x;
+              const idx = pIdx * 4;
+              const lum = 0.299 * data[idx] + 0.587 * data[idx+1] + 0.114 * data[idx+2];
+              let diff = 0;
+              if (prev) {
+                diff = Math.abs(data[idx] - prev[idx]) +
+                       Math.abs(data[idx+1] - prev[idx+1]) +
+                       Math.abs(data[idx+2] - prev[idx+2]);
+              }
+
+              // Calcular intensidad térmica (silueta + calor por movimiento)
+              const targetHeat = Math.min(255, lum * 0.55 + Math.min(255, diff * 1.65) * 0.78);
+              heatBuffer[pIdx] = heatBuffer[pIdx] * 0.65 + targetHeat * 0.35;
+              const level = Math.max(0, Math.min(255, Math.round(heatBuffer[pIdx])));
+              const lutIdx = level * 3;
+              hData[idx]     = thermalLUT[lutIdx];
+              hData[idx + 1] = thermalLUT[lutIdx + 1];
+              hData[idx + 2] = thermalLUT[lutIdx + 2];
+              hData[idx + 3] = 255;
+
+              if (prev && diff > 45 && x >= 10 && x < 110 && y >= 10 && y < 80) {
+                sumX += x * diff;
+                sumWeight += diff;
+              }
+            }
+          }
+
+          heatCtx.putImageData(heatImg, 0, 0);
+          hasLiveHeatFrame = true;
+
+          // Si el usuario no se mueve rápido, calcular silueta de luminancia
+          if (sumWeight < 250) {
+            for (let y = 15; y < 75; y += 3) {
+              for (let x = 15; x < 105; x += 3) {
+                const idx = (y * 120 + x) * 4;
+                const lum = 0.299 * data[idx] + 0.587 * data[idx+1] + 0.114 * data[idx+2];
+                if (lum > 30 && lum < 220) {
+                  const weight = Math.abs(lum - 128) + 10;
+                  sumX += x * weight;
+                  sumWeight += weight;
+                }
+              }
+            }
+          }
+
+          scannerState.prevFrameData = data;
+
+          if (sumWeight > 0) {
+            const rawX = sumX / sumWeight / 120; // 0.0 a 1.0
+            scannerState.currentX = rawX;
+          }
+        } catch(e) {}
+      } else {
+        // En simulación se mueve suavemente hacia el objetivo
+        scannerState.currentX = scannerState.currentX * 0.90 + scannerState.simTargetX * 0.10;
+      }
+
+      // Suavizado exponencial para máxima estabilidad
+      scannerState.smoothedX = scannerState.smoothedX * 0.82 + scannerState.currentX * 0.18;
+
+      // Desviación del carril central
+      const dev = scannerState.smoothedX - scannerState.calibratedCenter;
+      const absDev = Math.abs(dev);
+      const devMeters = (absDev * 2.4).toFixed(2);
+      const signedMeters = (dev >= 0 ? '+' : '-') + devMeters;
+      scannerState.deviationMeters = devMeters;
+
+      // Zonas:
+      // 🟢 En línea recta / dentro del carril: absDev < 0.16
+      // 🟡 Desviado lateralmente: 0.16 <= absDev < 0.33
+      // 🔴 Lejos / Fuera de ruta: absDev >= 0.33
+      let newZone = 'green';
+      if (absDev < 0.16) {
+        newZone = 'green';
+      } else if (absDev < 0.33) {
+        newZone = 'amber';
+      } else {
+        newZone = 'red';
+      }
+
+      if (newZone !== oldZone) {
+        // Notificar en tiempo real a la app Android vía BroadcastChannel y localStorage
+        try {
+          const payload = {
+            type: 'route_status',
+            zone: newZone,
+            titulo: newZone === 'green' ? '🟢 🟢 SEGURO · EN RUTA' : (newZone === 'amber' ? '🟡 🟡 PRECAUCIÓN · DESVIADO' : '🔴 🔴 PELIGRO · FUERA DE RUTA'),
+            desvio: signedMeters,
+            ts: Date.now()
+          };
+          localStorage.setItem('vs_route_status', JSON.stringify(payload));
+          if (window.BroadcastChannel) {
+            const bc = new BroadcastChannel('viasegura-realtime');
+            bc.postMessage(payload);
+            bc.close();
+          }
+        } catch(e) {}
+
+        if (newZone === 'red') {
+          playScannerAudio(true);
+          if (Date.now() - scannerState.lastEmergencyTs > 9000) {
+            scannerState.lastEmergencyTs = Date.now();
+            mostrarNotificacion({
+              categoria: '🔴 🔴 PELIGRO · FUERA DE RUTA',
+              mensaje: 'Estudiante desviado críticamente (' + signedMeters + ' m del carril seguro).',
+              hora: new Date().toLocaleTimeString('es-PE'),
+              reportadoPor: 'Smart Vision · Cámara 01'
+            });
+            agregarFilaIncidencia({
+              type: 'incidencia',
+              categoria: 'Peligro - Fuera de Ruta',
+              colegio: 'Acceso Exterior (Cámara 01)',
+              reportadoPor: 'VíaSegura Smart Vision',
+              mensaje: 'Desviación de carril detectada por análisis de movimiento',
+              hora: new Date().toLocaleTimeString('es-PE'),
+              fecha: new Date().toLocaleDateString('es-PE')
+            });
+          }
+        } else if (newZone === 'amber') {
+          playScannerAudio(false);
+        }
+        oldZone = newZone;
+      }
+      scannerState.zone = newZone;
+
+      // Actualizar UI
+      const lampGreen = document.getElementById('lamp-green');
+      const lampAmber = document.getElementById('lamp-amber');
+      const lampRed   = document.getElementById('lamp-red');
+      const pill      = document.getElementById('scanner-pill');
+      const pillText  = document.getElementById('scanner-pill-text');
+      const hudDev    = document.getElementById('vs-hud-dev');
+      const hudLane   = document.getElementById('vs-hud-lane');
+
+      if (lampGreen) lampGreen.classList.toggle('active', newZone === 'green');
+      if (lampAmber) lampAmber.classList.toggle('active', newZone === 'amber');
+      if (lampRed)   lampRed.classList.toggle('active', newZone === 'red');
+
+      if (pill && pillText) {
+        pill.className = 'vs-status-pill status-' + newZone;
+        if (newZone === 'green') {
+          pillText.textContent = 'SEGURO · EN CARRIL';
+        } else if (newZone === 'amber') {
+          pillText.textContent = 'PRECAUCIÓN · DESVIADO';
+        } else {
+          pillText.textContent = 'ALERTA · FUERA DE CARRIL';
+        }
+      }
+
+      if (hudDev && !window.ViaSeguraSmartVision) {
+        hudDev.textContent = Math.round(Math.abs(offsetRatio) * 100) + '% (sin cal. m)';
+      }
+      if (hudLane) {
+        if (newZone === 'green') {
+          hudLane.textContent = 'EN RUTA (CENTRAL)';
+          hudLane.style.color = '#22c55e';
+        } else if (newZone === 'amber') {
+          hudLane.textContent = 'DESVIADO (' + (dev > 0 ? 'DERECHA' : 'IZQUIERDA') + ')';
+          hudLane.style.color = '#f59e0b';
+        } else {
+          hudLane.textContent = 'FUERA DE RUTA';
+          hudLane.style.color = '#ef4444';
+        }
+      }
+
+      // 2. DIBUJADO DE MAPA DE CALOR TÉRMICO (INFRARROJO) EN EL CANVAS
+      if (hasLiveHeatFrame) {
+        ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(heatCanvas, 0, 0, w, h);
+        // Suavizado térmico sutil para privacidad total
+        ctx.fillStyle = 'rgba(4, 8, 30, 0.14)';
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      } else {
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+        bgGrad.addColorStop(0, '#030712');
+        bgGrad.addColorStop(0.5, '#070b1e');
+        bgGrad.addColorStop(1, '#020617');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // Grid térmico en perspectiva
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.lineWidth = 1;
+      for (let gy = h * 0.28; gy < h; gy += (h * 0.09)) {
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(w, gy);
+        ctx.stroke();
+      }
+      const vanishX = w * 0.5;
+      const vanishY = h * 0.20;
+      for (let i = -4; i <= 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(vanishX, vanishY);
+        ctx.lineTo(vanishX + i * (w * 0.22), h);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      let strokeColor = '#22c55e';
+      let fillColor = 'rgba(34, 197, 94, 0.14)';
+      if (newZone === 'amber') {
+        strokeColor = '#f59e0b';
+        fillColor = 'rgba(245, 158, 11, 0.18)';
+      } else if (newZone === 'red') {
+        strokeColor = '#ef4444';
+        fillColor = 'rgba(239, 68, 68, 0.28)';
+      }
+
+      const centerPx = w * scannerState.calibratedCenter;
+      const corridorHalfW = w * 0.18;
+
+      // Dibujar Carril Seguro Virtual
+      ctx.save();
+      ctx.shadowColor = strokeColor;
+      ctx.shadowBlur = newZone === 'red' ? 22 : 12;
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = strokeColor;
+
+      // Borde izquierdo
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5 - w * 0.05, h * 0.22);
+      ctx.lineTo(centerPx - corridorHalfW, h);
+      ctx.stroke();
+
+      // Borde derecho
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5 + w * 0.05, h * 0.22);
+      ctx.lineTo(centerPx + corridorHalfW, h);
+      ctx.stroke();
+
+      // Relleno de seguridad
+      ctx.fillStyle = fillColor;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5 - w * 0.05, h * 0.22);
+      ctx.lineTo(w * 0.5 + w * 0.05, h * 0.22);
+      ctx.lineTo(centerPx + corridorHalfW, h);
+      ctx.lineTo(centerPx - corridorHalfW, h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Línea central punteada
+      ctx.lineWidth = 2;
+      ctx.setLineDash([14, 10]);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, h * 0.22);
+      ctx.lineTo(centerPx, h);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Firma de calor del estudiante (refuerzo térmico + modo simulación)
+      const userPx = w * scannerState.smoothedX;
+      const userPy = h * 0.55;
+      const now = Date.now();
+      const pulseFactor = 1 + Math.sin(now / 220) * 0.06;
+
+      if (!hasLiveHeatFrame) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+
+        const rOuter = 135 * pulseFactor;
+        const gradOuter = ctx.createRadialGradient(userPx, userPy, 10, userPx, userPy, rOuter);
+        gradOuter.addColorStop(0, 'rgba(6, 182, 212, 0.35)');
+        gradOuter.addColorStop(0.5, 'rgba(59, 130, 246, 0.18)');
+        gradOuter.addColorStop(1, 'rgba(2, 6, 23, 0)');
+        ctx.fillStyle = gradOuter;
+        ctx.beginPath();
+        ctx.arc(userPx, userPy, rOuter, 0, Math.PI * 2);
+        ctx.fill();
+
+        const rMid = 85 * pulseFactor;
+        const gradMid = ctx.createRadialGradient(userPx, userPy, 8, userPx, userPy, rMid);
+        gradMid.addColorStop(0, 'rgba(217, 70, 239, 0.65)');
+        gradMid.addColorStop(0.6, 'rgba(147, 51, 234, 0.3)');
+        gradMid.addColorStop(1, 'rgba(6, 182, 212, 0)');
+        ctx.fillStyle = gradMid;
+        ctx.beginPath();
+        ctx.arc(userPx, userPy, rMid, 0, Math.PI * 2);
+        ctx.fill();
+
+        const rWarm = 52 * pulseFactor;
+        const gradWarm = ctx.createRadialGradient(userPx, userPy, 5, userPx, userPy, rWarm);
+        gradWarm.addColorStop(0, 'rgba(239, 68, 68, 0.85)');
+        gradWarm.addColorStop(0.65, 'rgba(249, 115, 22, 0.6)');
+        gradWarm.addColorStop(1, 'rgba(217, 70, 239, 0)');
+        ctx.fillStyle = gradWarm;
+        ctx.beginPath();
+        ctx.arc(userPx, userPy, rWarm, 0, Math.PI * 2);
+        ctx.fill();
+
+        const rHot = 26 * pulseFactor;
+        const gradHot = ctx.createRadialGradient(userPx, userPy, 0, userPx, userPy, rHot);
+        gradHot.addColorStop(0, '#ffffff');
+        gradHot.addColorStop(0.4, 'rgba(254, 240, 138, 0.95)');
+        gradHot.addColorStop(0.8, 'rgba(245, 158, 11, 0.7)');
+        gradHot.addColorStop(1, 'rgba(239, 68, 68, 0)');
+        ctx.fillStyle = gradHot;
+        ctx.beginPath();
+        ctx.arc(userPx, userPy, rHot, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Ondas isotérmicas pulsantes + retículo
+      ctx.save();
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.35)';
+      ctx.lineWidth = 1.2;
+      const waveR = ((now / 20) % 85) + 15;
+      ctx.beginPath();
+      ctx.arc(userPx, userPy, waveR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 2;
+      ctx.shadowColor = strokeColor;
+      ctx.shadowBlur = 10;
+
+      const retSize = 32;
+      ctx.beginPath();
+      ctx.moveTo(userPx - retSize, userPy); ctx.lineTo(userPx - 12, userPy);
+      ctx.moveTo(userPx + 12, userPy); ctx.lineTo(userPx + retSize, userPy);
+      ctx.moveTo(userPx, userPy - retSize); ctx.lineTo(userPx, userPy - 12);
+      ctx.moveTo(userPx, userPy + 12); ctx.lineTo(userPx, userPy + retSize);
+      ctx.stroke();
+
+      const tagW = 152;
+      const tagH = 42;
+      const tagX = Math.max(10, Math.min(w - tagW - 10, userPx - tagW / 2));
+      const tagY = Math.max(54, userPy - 86);
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.strokeStyle = strokeColor;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(tagX, tagY, tagW, tagH, 6);
+      } else {
+        ctx.rect(tagX, tagY, tagW, tagH);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = 'bold 11px system-ui, sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.fillText('INTENSIDAD MOV.', tagX + tagW/2, tagY + 16);
+
+      ctx.font = 'bold 12px monospace';
+      ctx.fillStyle = strokeColor;
+      ctx.fillText('DESVÍO: ' + Math.round(Math.abs(offsetRatio) * 100) + '%', tagX + tagW/2, tagY + 33);
+      ctx.restore();
+
+      // Barra lateral de intensidad de movimiento (esquina derecha)
+      ctx.save();
+      const barW = 14;
+      const barH = h * 0.48;
+      const barX = w - barW - 14;
+      const barY = h * 0.24;
+
+      const flirGrad = ctx.createLinearGradient(0, barY, 0, barY + barH);
+      flirGrad.addColorStop(0.00, '#ffffff');
+      flirGrad.addColorStop(0.20, '#fde047');
+      flirGrad.addColorStop(0.40, '#ef4444');
+      flirGrad.addColorStop(0.65, '#c026d3');
+      flirGrad.addColorStop(0.85, '#06b6d4');
+      flirGrad.addColorStop(1.00, '#1e1b4b');
+
+      ctx.fillStyle = flirGrad;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(barX, barY, barW, barH, 4);
+      } else {
+        ctx.rect(barX, barY, barW, barH);
+      }
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.font = '9px monospace';
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'right';
+      ctx.fillText('38°C', barX - 4, barY + 10);
+      ctx.fillText('36.6°', barX - 4, barY + barH * 0.22);
+      ctx.fillText('28°C', barX - 4, barY + barH * 0.52);
+      ctx.fillText('18°C', barX - 4, barY + barH - 2);
+
+      const markerY = barY + barH * 0.22;
+      ctx.fillStyle = strokeColor;
+      ctx.beginPath();
+      ctx.moveTo(barX + barW + 2, markerY);
+      ctx.lineTo(barX + barW + 8, markerY - 4);
+      ctx.lineTo(barX + barW + 8, markerY + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Marcas de agua de privacidad
+      ctx.save();
+      ctx.font = '10px monospace';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.textAlign = 'left';
+      ctx.fillText('● MAPA DE CALOR TÉRMICO · SIN ESP32 (SOLO CÁMARA)', 12, h - 26);
+      ctx.fillStyle = '#22c55e';
+      ctx.fillText('PRIVACIDAD ACTIVA: ROSTRO NO MOSTRADO', 12, h - 12);
+      ctx.restore();
+    }
+
+    tick();
+  }
+
   function startAllUserCams() {
     CAMS.filter(function(c){ return c.type === 'user'; }).forEach(function(c){
       startUserCam(c.id, document.getElementById('st-'+c.id), document.getElementById('ts-'+c.id), null);
     });
+    // Si la cámara 01 es escáner, se activa automáticamente
+    startScannerCam();
   }
 
   function camCard(c) {
     const card = document.createElement('div');
     card.className = 'cam-card';
+
+    if (c.type === 'scanner') {
+      card.classList.add('scanner-card');
+      card.innerHTML =
+        '<div class="cam-head">' +
+          '<span class="cam-badge '+c.badgeCls+'">'+c.badge+'</span>' +
+          '<span class="cam-name">'+c.name+'</span>' +
+          '<span style="margin-left:auto; font-size:11px; color:#22c55e; font-weight:700;">SMART VISION · POSE IA</span>' +
+        '</div>' +
+        '<div class="vs-scanner-video-wrap" id="box-'+c.id+'">' +
+          '<video id="vs-scanner-video" autoplay playsinline muted></video>' +
+          '<canvas id="vs-scanner-canvas" class="vs-scanner-canvas"></canvas>' +
+          '<div class="vs-scanner-hud">' +
+            '<div class="vs-hud-top">' +
+              '<div class="vs-traffic-box" title="Semáforo dinámico de Smart Vision">' +
+                '<span class="vs-lamp lamp-green active" id="lamp-green" title="Dentro de zona"></span>' +
+                '<span class="vs-lamp lamp-amber" id="lamp-amber" title="Aproximación o desvío"></span>' +
+                '<span class="vs-lamp lamp-red" id="lamp-red" title="Salida de zona / anomalía"></span>' +
+              '</div>' +
+              '<div class="vs-status-pill status-green" id="scanner-pill">' +
+                '<span id="scanner-pill-text">EN ESPERA · SIN CÁMARA</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="vs-hud-bottom">' +
+              '<div class="vs-hud-telemetry">' +
+                '<span>DESVÍO: <b id="vs-hud-dev">0%</b></span>' +
+                '<span>ZONA: <b id="vs-hud-lane" style="color:#22c55e">DENTRO</b></span>' +
+                '<span>CENTRO: <b id="vs-hud-cal">0.50</b></span>' +
+              '</div>' +
+              '<div>INTENSIDAD MOV. (NO CALIBRADO): <b id="sv-conf-hud" style="color:#38bdf8">LISTO</b></div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="cam-placeholder" id="vs-scanner-prompt" style="position:absolute;z-index:4;background:rgba(5,11,20,0.88);inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;text-align:center;">' +
+            '<div style="font-size:36px;margin-bottom:8px;">👁️</div>' +
+            '<b style="font-size:16px;color:#fff;">VíaSegura Smart Vision · Escaneo Corporal Local</b>' +
+            '<p class="body-sm" style="color:#94a3b8;margin:6px 0 16px;max-width:340px;">Analiza postura y trayectoria en tiempo real con MediaPipe Pose sin reconocimiento facial ni grabación de menores.</p>' +
+            '<button class="btn btn-primary" id="btn-prompt-start" style="width:auto;padding:10px 24px;">▶ INICIAR SMART VISION</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="cam-foot">' +
+          '<span id="st-'+c.id+'"><b style="color:#64748b">● En espera</b> (pulsa Iniciar para escaneo corporal local)</span>' +
+          '<b id="ts-'+c.id+'" style="white-space:nowrap;">—</b>' +
+        '</div>' +
+        '<div class="vs-scanner-tools">' +
+          '<button class="btn btn-primary btn-sm" id="btn-scanner-toggle" style="width:auto;">▶ INICIAR CÁMARA</button>' +
+          '<button class="btn btn-outline btn-sm" id="btn-scanner-cal" style="width:auto;" title="Calibrar centro del área monitoreada">🎯 Calibrar Centro</button>' +
+        '</div>';
+
+      // Eventos del Escáner + Modo Demostración independiente
+      setTimeout(function() {
+        const btnToggle = card.querySelector('#btn-scanner-toggle');
+        const btnPrompt = card.querySelector('#btn-prompt-start');
+        const btnCal    = card.querySelector('#btn-scanner-cal');
+        const btnGreen  = document.getElementById('btn-sim-green');
+        const btnAmber  = document.getElementById('btn-sim-amber');
+        const btnRed    = document.getElementById('btn-sim-red');
+        const demoToggle = document.getElementById('vs-demo-toggle');
+        const demoCtrls  = document.getElementById('vs-demo-controls');
+        if (demoToggle && demoCtrls) {
+          demoToggle.addEventListener('change', function() {
+            demoCtrls.style.display = this.checked ? 'flex' : 'none';
+            if (!this.checked) { scannerState.simulated = false; }
+          });
+        }
+
+        function toggleCam() {
+          if (scannerState.active) {
+            stopScannerCam();
+          } else {
+            startScannerCam();
+          }
+        }
+
+        if (btnToggle) btnToggle.addEventListener('click', toggleCam);
+        if (btnPrompt) btnPrompt.addEventListener('click', toggleCam);
+
+        if (btnCal) {
+          btnCal.addEventListener('click', function() {
+            scannerState.calibratedCenter = scannerState.smoothedX;
+            const calEl = document.getElementById('vs-hud-cal');
+            if (calEl) calEl.textContent = scannerState.calibratedCenter.toFixed(2);
+            mostrarNotificacion({
+              categoria: 'Calibración de Carril',
+              mensaje: 'Centro ajustado a ' + scannerState.calibratedCenter.toFixed(2) + ' (desviación 0%).',
+              hora: new Date().toLocaleTimeString('es-PE'),
+              reportadoPor: 'Cámara 01'
+            });
+          });
+        }
+
+        if (btnGreen) {
+          btnGreen.addEventListener('click', function() {
+            scannerState.simulated = true;
+            scannerState.simTargetX = scannerState.calibratedCenter;
+            const prompt = document.getElementById('vs-scanner-prompt');
+            if (prompt) prompt.style.display = 'none';
+          });
+        }
+
+        if (btnAmber) {
+          btnAmber.addEventListener('click', function() {
+            scannerState.simulated = true;
+            scannerState.simTargetX = scannerState.calibratedCenter + 0.22;
+            const prompt = document.getElementById('vs-scanner-prompt');
+            if (prompt) prompt.style.display = 'none';
+          });
+        }
+
+        if (btnRed) {
+          btnRed.addEventListener('click', function() {
+            scannerState.simulated = true;
+            scannerState.simTargetX = scannerState.calibratedCenter + 0.44;
+            const prompt = document.getElementById('vs-scanner-prompt');
+            if (prompt) prompt.style.display = 'none';
+          });
+        }
+
+        // Reloj
+        const ts = card.querySelector('#ts-' + c.id);
+        if (ts) setInterval(function(){ ts.textContent = new Date().toLocaleTimeString('es-PE'); }, 1000);
+      }, 0);
+
+      return card;
+    }
+
     card.innerHTML =
       '<div class="cam-head">' +
         '<span class="cam-badge '+c.badgeCls+'">'+c.badge+'</span>' +
@@ -1119,67 +2137,16 @@ document.addEventListener("DOMContentLoaded", function() {
         }
       });
     } else if (c.type === 'heatmap') {
-      box.style.background = '#0f172a';
-      box.style.position = 'relative';
-      box.innerHTML = '';
-      var wrap = document.createElement('div');
-      wrap.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;';
-      var canvas = document.createElement('canvas');
-      canvas.style.cssText = 'flex:1;width:100%;height:100%;display:block;';
-      var legend = document.createElement('div');
-      legend.style.cssText = 'font-size:10px;color:#cbd5e1;padding:4px 8px;background:rgba(15,23,42,.75);display:flex;justify-content:space-between;gap:8px;';
-      legend.innerHTML = '<span>'+(c.exit||'Salida')+' · datos agregados</span><span>Sin identificación de menores</span>';
-      wrap.appendChild(canvas); wrap.appendChild(legend);
-      box.appendChild(wrap);
-      st.innerHTML = '<b style="color:#16a34a">● Activo</b> (mapa de calor)';
-      function drawHeat(){
-        try {
-          var r = box.getBoundingClientRect();
-          var w = Math.max(160, Math.floor(r.width||320));
-          var h = Math.max(120, Math.floor((r.height||200) - 22));
-          canvas.width = w; canvas.height = h;
-          var ctx = canvas.getContext('2d');
-          if(!ctx) return;
-          var g = ctx.createLinearGradient(0,0,0,h);
-          g.addColorStop(0,'#0b1220'); g.addColorStop(1,'#111827');
-          ctx.fillStyle = g; ctx.fillRect(0,0,w,h);
-          // zones/exits
-          ctx.fillStyle = 'rgba(148,163,184,.12)';
-          ctx.fillRect(w*0.08,h*0.7,w*0.34,h*0.18);
-          ctx.fillRect(w*0.58,h*0.7,w*0.34,h*0.18);
-          ctx.fillStyle = '#94a3b8'; ctx.font = '11px sans-serif';
-          ctx.fillText('Salida 1', w*0.12, h*0.82);
-          ctx.fillText('Salida 2', w*0.62, h*0.82);
-          var t = Date.now()/900 + (c.seed||1)*10;
-          var points = [];
-          var n = (c.exit==='Combinado') ? 26 : (c.exit==='Horario') ? 18 : 20;
-          for(var i=0;i<n;i++){
-            var bias = (c.exit==='Salida 2') ? 0.75 : (c.exit==='Salida 1') ? 0.25 : (c.exit==='Horario' ? (0.2+0.6*((Math.sin(t*0.2)+1)/2)) : 0.5);
-            var px = (i%2===0 ? bias : 1-bias) * w + Math.sin(t+i)*(w*0.08) + (Math.random()-0.5)*w*0.06;
-            var py = h*0.15 + ((i/n)*h*0.55) + Math.cos(t*0.8+i)*(h*0.05);
-            if(c.exit==='Salida 1') px = Math.min(px, w*0.52);
-            if(c.exit==='Salida 2') px = Math.max(px, w*0.48);
-            var intensity = 0.35 + 0.65*((Math.sin(t*0.6+i*0.7)+1)/2);
-            if(c.exit==='Horario') intensity *= 0.5 + 0.5*((Math.sin(t*0.15)+1)/2);
-            points.push({x:px,y:py,v:intensity});
-          }
-          points.forEach(function(p){
-            var rad = 28 + p.v*26;
-            var rg = ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,rad);
-            var col = p.v>0.66 ? '239,68,68' : (p.v>0.38 ? '245,158,11' : '34,197,94');
-            rg.addColorStop(0,'rgba('+col+','+(0.18+p.v*0.22)+')');
-            rg.addColorStop(1,'rgba('+col+',0)');
-            ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(p.x,p.y,rad,0,Math.PI*2); ctx.fill();
-          });
-          // flow arrows hint
-          ctx.strokeStyle='rgba(59,130,246,.35)'; ctx.lineWidth=1.5;
-          ctx.beginPath(); ctx.moveTo(w*0.25,h*0.18); ctx.lineTo(w*0.25,h*0.68); ctx.stroke();
-          ctx.beginPath(); ctx.moveTo(w*0.75,h*0.18); ctx.lineTo(w*0.75,h*0.68); ctx.stroke();
-          if(ts && !ts.dataset.ticking){ ts.dataset.ticking='1'; setInterval(function(){ ts.textContent=new Date().toLocaleTimeString('es-PE'); },1000); }
-        } catch(e){}
-      }
-      requestAnimationFrame(function(){ drawHeat(); setInterval(drawHeat, 1200); });
-      if(window.ResizeObserver){ try{ new ResizeObserver(function(){ drawHeat(); }).observe(box); }catch(e){} }
+      box.style.background = '#0f172a'; box.style.position = 'relative'; box.innerHTML = '';
+      var wrap=document.createElement('div'); wrap.style.cssText='position:absolute;inset:0;display:flex;flex-direction:column;';
+      var canvas=document.createElement('canvas'); canvas.style.cssText='flex:1;width:100%;height:100%;display:block;';
+      var legend=document.createElement('div'); legend.style.cssText='font-size:10px;color:#cbd5e1;padding:4px 8px;background:rgba(15,23,42,.75);display:flex;justify-content:space-between;gap:8px;';
+      legend.innerHTML='<span>'+(c.exit||'Salida')+' · datos agregados</span><span>Sin identificación de menores</span>';
+      wrap.appendChild(canvas); wrap.appendChild(legend); box.appendChild(wrap);
+      st.innerHTML='<b style="color:#16a34a">● Activo</b> (mapa de calor)';
+      function drawHeat(){ try{ var r=box.getBoundingClientRect(); var w=Math.max(160,Math.floor(r.width||320)); var h=Math.max(120,Math.floor((r.height||200)-22)); canvas.width=w; canvas.height=h; var ctx=canvas.getContext('2d'); if(!ctx) return; var g=ctx.createLinearGradient(0,0,0,h); g.addColorStop(0,'#0b1220'); g.addColorStop(1,'#111827'); ctx.fillStyle=g; ctx.fillRect(0,0,w,h); ctx.fillStyle='rgba(148,163,184,.12)'; ctx.fillRect(w*0.08,h*0.7,w*0.34,h*0.18); ctx.fillRect(w*0.58,h*0.7,w*0.34,h*0.18); ctx.fillStyle='#94a3b8'; ctx.font='11px sans-serif'; ctx.fillText('Salida 1',w*0.12,h*0.82); ctx.fillText('Salida 2',w*0.62,h*0.82); var t=Date.now()/900+(c.seed||1)*10; var pts=[], n=(c.exit==='Combinado')?26:(c.exit==='Horario'?18:20); for(var i=0;i<n;i++){ var bias=(c.exit==='Salida 2')?0.75:(c.exit==='Salida 1'?0.25:(c.exit==='Horario'?(0.2+0.6*((Math.sin(t*0.2)+1)/2)):0.5)); var px=(i%2===0?bias:1-bias)*w+Math.sin(t+i)*(w*0.08)+(Math.random()-0.5)*w*0.06; var py=h*0.15+((i/n)*h*0.55)+Math.cos(t*0.8+i)*(h*0.05); if(c.exit==='Salida 1') px=Math.min(px,w*0.52); if(c.exit==='Salida 2') px=Math.max(px,w*0.48); var v=0.35+0.65*((Math.sin(t*0.6+i*0.7)+1)/2); if(c.exit==='Horario') v*=0.5+0.5*((Math.sin(t*0.15)+1)/2); pts.push({x:px,y:py,v:v}); } pts.forEach(function(p){ var rad=28+p.v*26; var rg=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,rad); var col=p.v>0.66?'239,68,68':(p.v>0.38?'245,158,11':'34,197,94'); rg.addColorStop(0,'rgba('+col+','+(0.18+p.v*0.22)+')'); rg.addColorStop(1,'rgba('+col+',0)'); ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(p.x,p.y,rad,0,Math.PI*2); ctx.fill(); }); ctx.strokeStyle='rgba(59,130,246,.35)'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.moveTo(w*0.25,h*0.18); ctx.lineTo(w*0.25,h*0.68); ctx.stroke(); ctx.beginPath(); ctx.moveTo(w*0.75,h*0.18); ctx.lineTo(w*0.75,h*0.68); ctx.stroke(); if(ts&&!ts.dataset.ticking){ ts.dataset.ticking='1'; setInterval(function(){ ts.textContent=new Date().toLocaleTimeString('es-PE'); },1000);} }catch(e){} }
+      requestAnimationFrame(function(){ drawHeat(); setInterval(drawHeat,1200); });
+      if(window.ResizeObserver){ try{ new ResizeObserver(function(){ drawHeat(); }).observe(box);}catch(e){} }
     } else {
       box.innerHTML = '<div class="cam-placeholder">📴 Sin señal<br><span class="body-sm">Última conexión hace 8 min</span></div>';
       st.textContent = 'Sin señal';
@@ -1229,7 +2196,7 @@ document.addEventListener("DOMContentLoaded", function() {
       buildCams();
       // Arranca también las cámaras de webcam local (permiso una sola vez).
       startAllUserCams();
-      btnStartCams.textContent = '✅ Vistas activas';
+      btnStartCams.textContent = '✅ Cámaras activas';
     });
   }
 
@@ -1487,240 +2454,984 @@ document.querySelectorAll('.web-frame').forEach(function(frame) {
 })();
 </script>
 
-
 <script>
+/* ===== Escucha en tiempo real: recibe incidencias del servidor ===== */
 (function(){
-  const LS_STUD='vs_students', LS_TEACH='vs_teachers';
-  function getStud(){try{return JSON.parse(localStorage.getItem(LS_STUD))||[];}catch(e){return[];}}
-  function setStud(v){localStorage.setItem(LS_STUD,JSON.stringify(v));}
-  function getTeach(){try{return JSON.parse(localStorage.getItem(LS_TEACH))||[];}catch(e){return[];}}
-  function setTeach(v){localStorage.setItem(LS_TEACH,JSON.stringify(v));}
-  // theme
-  const tb=document.getElementById('theme-toggle');
-  function at(t){document.documentElement.setAttribute('data-theme',t);localStorage.setItem('vs-theme',t);if(tb)tb.textContent=t==='dark'?'☀️':'🌙';}
-  at(localStorage.getItem('vs-theme')||'light');
-  if(tb) tb.addEventListener('click',function(){at((document.documentElement.getAttribute('data-theme')||'light')==='dark'?'light':'dark');});
-  // add student
-  document.querySelectorAll('#estudiantes .web-topbar-actions .btn').forEach(function(b){
-    if(b.textContent.includes('NUEVO ESTUDIANTE') && !b.id){
-      b.id='btn-add-student';
-      b.addEventListener('click',function(){
-        const name=prompt('Nombre del estudiante:'); if(!name)return;
-        const grado=prompt('Grado (ej: 3° Sec):')||'';
-        const apod=prompt('Apoderado:')||'';
-        const list=getStud();
-        list.push({matricula:'2026-'+String(100+list.length).slice(-3),nombre:name,grado:grado,estado:'Activa',apoderado:apod});
-        setStud(list);
-        alert('Estudiante agregado (local).');
-      });
+  var API_BASE = location.origin;
+  var POLL_MS = 2000;  // cada 2 segundos
+  var totalRecibidos = 0;
+
+  // Sonido de notificación simple (beep corto)
+  function beep(){
+    try {
+      var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.frequency.value = 880; osc.type = 'sine';
+      gain.gain.value = 0.3;
+      osc.start(); osc.stop(ctx.currentTime + 0.15);
+    } catch(e){}
+  }
+
+  // Crea un banner de notificación flotante
+  function mostrarNotificacion(inc){
+    var div = document.createElement('div');
+    div.style.cssText = 'position:fixed;top:20px;right:20px;z-index:999999;background:#1E40AF;color:#fff;' +
+      'padding:16px 20px;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.35);font-family:Inter,sans-serif;' +
+      'max-width:380px;animation:slideIn .3s ease;';
+    div.innerHTML = '<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">' +
+      '<span style="font-size:20px;">🚨</span>' +
+      '<strong style="font-size:14px;">Nueva incidencia recibida</strong></div>' +
+      '<div style="font-size:13px;opacity:.9;">' +
+        '<b>Tipo:</b> ' + esc(inc.categoria || inc.type || 'Incidencia') + '<br>' +
+        (inc.mensaje ? '<b>Detalle:</b> ' + esc(inc.mensaje) + '<br>' : '') +
+        '<b>Hora:</b> ' + esc(inc.hora || '') + ' · <b>Por:</b> ' + esc(inc.reportadoPor || 'Anónimo') +
+      '</div>';
+    document.body.appendChild(div);
+    setTimeout(function(){ div.style.opacity='0'; div.style.transition='opacity .5s'; }, 5000);
+    setTimeout(function(){ if(div.parentNode) div.parentNode.removeChild(div); }, 5600);
+  }
+
+  function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+  // Agrega la fila a la tabla de incidencias
+  function agregarFilaIncidencia(inc){
+    var tablas = document.querySelectorAll('#incidencias .web-table');
+    if (!tablas.length) return;
+    var tabla = tablas[tablas.length - 1];
+    // Quitar fila vacía si existe
+    var empty = tabla.querySelector('.table-empty');
+    if (empty) empty.style.display = 'none';
+
+    var tr = document.createElement('tr');
+    tr.style.background = '#FEF3C7';
+    tr.innerHTML =
+      '<td><span class="chip chip-red" style="background:#FEE2E2;color:#B91C1C;">⚠ Nueva</span></td>' +
+      '<td>' + esc(inc.categoria || inc.type || '—') + '</td>' +
+      '<td>' + esc(inc.colegio || 'Desde app') + '</td>' +
+      '<td>' + esc(inc.reportadoPor || 'Alumno/Apoderado') + '</td>' +
+      '<td>' + esc((inc.fecha||'') + ' · ' + (inc.hora||'')) + '</td>' +
+      '<td><span class="chip chip-amber" style="background:#FEF3C7;color:#92400E;">Abierta</span></td>';
+    // Insertar después del header
+    var firstRow = tabla.querySelector('tr');
+    if (firstRow && firstRow.nextSibling) {
+      tabla.insertBefore(tr, firstRow.nextSibling);
+    } else {
+      tabla.appendChild(tr);
     }
-  });
-  // add teacher
-  document.querySelectorAll('#profesores .web-topbar-actions .btn').forEach(function(b){
-    if(b.textContent.includes('NUEVO PROFESOR') && !b.id){
-      b.id='btn-add-teacher';
-      b.addEventListener('click',function(){
-        const name=prompt('Nombre del profesor:'); if(!name)return;
-        const area=prompt('Área:')||'';
-        const list=getTeach();
-        list.push({nombre:name,area:area,estado:'En colegio',grados:'',alumnos:0});
-        setTeach(list);
-        alert('Profesor agregado (local).');
-      });
-    }
-  });
-  // export
-  function expCSV(tbl,fn){
-    const rows=Array.from(tbl.querySelectorAll('tr'));
-    let csv='';
-    rows.forEach(function(r){
-      const cells=Array.from(r.querySelectorAll('th,td'));
-      csv += cells.map(function(c){return '"'+c.textContent.replace(/"/g,'""')+'"';}).join(',')+'\n';
-    });
-    const blob=new Blob([csv],{type:'text/csv'});
-    const a=document.createElement('a');
-    a.href=URL.createObjectURL(blob); a.download=fn; a.click();
-  }
-  function addExp(sel,fn,id){
-    const t=document.querySelector(sel);
-    const bar=document.querySelector(sel.replace(' table.web-table','.web-topbar-actions'));
-    if(t && bar && !document.getElementById(id)){
-      const b=document.createElement('button');
-      b.id=id; b.className='btn btn-outline btn-sm'; b.style.width='auto'; b.textContent='📥 Exportar CSV';
-      b.onclick=function(){expCSV(t,fn);};
-      bar.appendChild(b);
-    }
-  }
-  addExp('#estudiantes table.web-table','estudiantes.csv','exp-est');
-  addExp('#profesores table.web-table','profesores.csv','exp-prof');
-  addExp('#incidencias table.web-table','incidencias.csv','exp-inc');
-  // realtime
-  if(window.BroadcastChannel){
-    const bc=new BroadcastChannel('viasegura-realtime');
-    bc.onmessage=function(ev){ if(ev.data&&ev.data.type==='incidencia'){ alert('Nueva incidencia: '+(ev.data.mensaje||ev.data.categoria)); }};
-  }
-  window.addEventListener('storage',function(ev){ if(ev.key==='vs_incident'&&ev.newValue){ try{const d=JSON.parse(ev.newValue); alert('Nueva incidencia: '+(d.mensaje||d.categoria));}catch(e){} }});
-})();
-</script>
-
-<script>
-(function(){
-  // Monitoreo mejorado: GPS + riesgo por alejamiento (Bajo/Medio/Alto) + rutas de referencia.
-  // Solo se activa el seguimiento/alertas cuando el alumno está FUERA del perímetro (geocerca).
-  var SCHOOL = { lat: -16.4090, lng: -71.5434, name: 'Colegio Principal' };
-  var GEOFENCE_RADIUS = 150; // m - dentro = en colegio
-  var RISK = { bajo: 150, medio: 500 }; // <=150 Bajo (cercano), 150-500 Medio, >500 Alto
-  var map = null, studentMarker = null, riskCircle = null, pathLine = null, routeLines = [];
-  var pathCoords = [], watchId = null, lastPos = null, lastTime = null, lastRisk = null, alertCount = 0;
-
-  function haversine(a, b){
-    var R=6371000, toRad=Math.PI/180;
-    var dLat=(b.lat-a.lat)*toRad, dLon=(b.lng-a.lng)*toRad;
-    var x=Math.sin(dLat/2)*Math.sin(dLat/2)+Math.cos(a.lat*toRad)*Math.cos(b.lat*toRad)*Math.sin(dLon/2)*Math.sin(dLon/2);
-    return 2*R*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));
-  }
-  function riskLevel(distM){
-    if (distM <= RISK.bajo) return { level:'Bajo', color:'#22c55e' };
-    if (distM <= RISK.medio) return { level:'Medio', color:'#f59e0b' };
-    return { level:'Alto', color:'#ef4444' };
-  }
-  function fmtDist(m){ if(m==null||isNaN(m)) return '—'; return m<1000 ? Math.round(m)+' m' : (m/1000).toFixed(2)+' km'; }
-  function setText(id, txt){ var el=document.getElementById(id); if(el) el.textContent=txt; }
-
-  function addAlert(msg, color){
-    alertCount++; setText('mon-alertas', String(alertCount));
-    var list=document.getElementById('mon-alert-list'); if(!list) return;
-    if(list.textContent.indexOf('Sin alertas')>=0) list.innerHTML='';
-    var d=document.createElement('div');
-    d.style.padding='8px 0'; d.style.borderBottom='1px solid rgba(148,163,184,.25)';
-    d.innerHTML='<span style="color:'+(color||'#ef4444')+';font-weight:700;">●</span> '+msg+
-      '<br><span style="font-size:11px;color:#64748b;">'+new Date().toLocaleTimeString('es-PE')+'</span>';
-    list.prepend(d);
+    // Efecto visual
+    setTimeout(function(){ tr.style.background=''; tr.style.transition='background 2s'; }, 3000);
   }
 
-  function getSafePoints(){
-    var sp = window.VIA_SEGURA_SAFE_POINTS;
-    if(!sp) return [];
-    // Try main inst id or first available
-    var keys = Object.keys(sp);
-    var id = window.VS_MAIN_INST_ID || keys[0];
-    return (sp[id] || (keys[0] ? sp[keys[0]] : []) || []);
-  }
-
-  function drawRoutes(){
-    if(!map||!window.L) return;
-    routeLines.forEach(function(l){ try{ map.removeLayer(l);}catch(e){} }); routeLines=[];
-    var pts=getSafePoints().filter(function(p){ return haversine(SCHOOL,p) <= 1500; }).slice(0,14);
-    // If no safe points, draw a few reference directions
-    if(!pts.length){
-      var offs=[[0.006,0.004],[ -0.005,0.006],[0.004,-0.006],[ -0.006,-0.003]];
-      offs.forEach(function(o){ pts.push({lat:SCHOOL.lat+o[0], lng:SCHOOL.lng+o[1]}); });
-    }
-    pts.forEach(function(p){
-      var line=L.polyline([[SCHOOL.lat,SCHOOL.lng],[p.lat,p.lng]],{color:'#3b82f6',weight:2,opacity:0.35,dashArray:'6,6'}).addTo(map);
-      routeLines.push(line);
+  // Actualizar contador en el sidebar
+  function actualizarContador(){
+    totalRecibidos++;
+    var navItems = document.querySelectorAll('.web-nav-item');
+    navItems.forEach(function(el){
+      if (/Incidencias/.test(el.textContent)) {
+        // Agregar o actualizar badge
+        var badge = el.querySelector('.vs-rt-badge');
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'vs-rt-badge';
+          badge.style.cssText = 'background:#EF4444;color:#fff;font-size:10px;font-weight:700;padding:2px 7px;' +
+            'border-radius:999px;margin-left:auto;animation:livepulse 1.8s infinite;';
+          el.style.display = 'flex';
+          el.style.alignItems = 'center';
+          el.appendChild(badge);
+        }
+        badge.textContent = totalRecibidos;
+      }
     });
   }
 
-  function initMap(){
-    var el=document.getElementById('map-mon');
-    if(!el||!window.L) return;
-    if(el._leaflet_id){ try{ map.invalidateSize(); }catch(e){} return; }
-    map=L.map('map-mon').setView([SCHOOL.lat,SCHOOL.lng],15);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:''}).addTo(map);
-    L.marker([SCHOOL.lat,SCHOOL.lng]).addTo(map).bindPopup('🏫 '+SCHOOL.name);
-    L.circle([SCHOOL.lat,SCHOOL.lng],{radius:GEOFENCE_RADIUS,color:'#2563eb',fillColor:'#2563eb',fillOpacity:0.08,weight:2}).addTo(map).bindPopup('Geocerca (150m)');
-    L.circle([SCHOOL.lat,SCHOOL.lng],{radius:RISK.medio,color:'#f59e0b',fill:false,weight:1,dashArray:'4,4',opacity:0.5}).addTo(map);
-    L.circle([SCHOOL.lat,SCHOOL.lng],{radius:RISK.bajo,color:'#22c55e',fill:false,weight:1,opacity:0.4}).addTo(map);
-    pathLine=L.polyline([],{color:'#ef4444',weight:3,opacity:0.7}).addTo(map);
-    drawRoutes();
-    setTimeout(function(){ try{ map.invalidateSize(); }catch(e){} }, 400);
+  function poll(){
+    fetch(API_BASE + '/api/incident', { cache:'no-store' })
+      .then(function(r){ return r.json(); })
+      .then(function(data){
+        if (data.incidents && data.incidents.length > 0) {
+          data.incidents.forEach(function(inc){
+            beep();
+            mostrarNotificacion(inc);
+            agregarFilaIncidencia(inc);
+            actualizarContador();
+            console.log('[ViaSegura][RT] Incidencia recibida:', inc._id);
+          });
+        }
+      })
+      .catch(function(e){
+        // Servidor no disponible (abrieron por file://), ignorar silenciosamente
+      });
   }
 
-  function updatePosition(pos){
-    var p={lat:pos.coords.latitude,lng:pos.coords.longitude};
-    var acc=pos.coords.accuracy||0;
-    var speed=pos.coords.speed;
-    var now=Date.now();
-    var dist=haversine(p,SCHOOL);
-    var outside = dist > GEOFENCE_RADIUS;
-    var risk=riskLevel(dist);
+  // Agregar CSS de animación
+  var style = document.createElement('style');
+  style.textContent = '@keyframes slideIn{from{transform:translateX(100%);opacity:0}to{transform:translateX(0);opacity:1}}';
+  document.head.appendChild(style);
 
-    var speedKmh=null;
-    if(speed!=null && !isNaN(speed) && speed>=0) speedKmh=speed*3.6;
-    else if(lastPos && lastTime){ var dt=(now-lastTime)/1000; if(dt>0) speedKmh=(haversine(p,lastPos)/dt)*3.6; }
-    lastPos=p; lastTime=now;
-
-    setText('mon-fuera', outside ? 'Sí' : 'No');
-    setText('mon-dist', fmtDist(dist));
-    setText('mon-riesgo', risk.level);
-    var rEl=document.getElementById('mon-riesgo'); if(rEl) rEl.style.color=risk.color;
-    setText('mon-gps-state','Activo (±'+Math.round(acc)+'m)');
-    setText('mon-speed', speedKmh!=null ? speedKmh.toFixed(1)+' km/h' : '—');
-    setText('mon-last', new Date().toLocaleTimeString('es-PE'));
-    setText('mon-mode', outside ? 'Monitoreo activo: FUERA del perímetro' : 'En colegio / dentro de geocerca (sin rastreo de alertas)');
-
-    if(!map) initMap();
-    if(map && window.L){
-      if(!studentMarker){
-        studentMarker=L.circleMarker([p.lat,p.lng],{radius:9,color:risk.color,fillColor:risk.color,fillOpacity:0.9,weight:2}).addTo(map);
-      } else {
-        studentMarker.setLatLng([p.lat,p.lng]);
-        studentMarker.setStyle({color:risk.color,fillColor:risk.color});
-      }
-      studentMarker.bindPopup('<b>Alumno (GPS)</b><br>Distancia: '+fmtDist(dist)+'<br>Riesgo: <b style="color:'+risk.color+'">'+risk.level+'</b><br>'+(outside?'Fuera del colegio':'Dentro de geocerca'));
-      if(!riskCircle){
-        riskCircle=L.circle([p.lat,p.lng],{radius:Math.max(30,Math.min(150,acc||50)),color:risk.color,fillColor:risk.color,fillOpacity:0.12,weight:1}).addTo(map);
-      } else {
-        riskCircle.setLatLng([p.lat,p.lng]); riskCircle.setRadius(Math.max(30,Math.min(150,acc||50)));
-        riskCircle.setStyle({color:risk.color,fillColor:risk.color});
-      }
-      // Track path only when outside (alejamiento)
-      if(outside){
-        pathCoords.push([p.lat,p.lng]);
-        if(pathCoords.length>250) pathCoords.shift();
-        if(pathLine) pathLine.setLatLngs(pathCoords);
-        try{ map.panTo([p.lat,p.lng],{animate:true}); }catch(e){}
-      }
-    }
-
-    // Alertas solo fuera del perímetro (o al cambiar estado)
-    if(outside && lastRisk !== risk.level){
-      if(risk.level==='Alto') addAlert('⚠️ Riesgo ALTO: alumno a '+fmtDist(dist)+' del colegio (alejamiento significativo).', '#ef4444');
-      else if(risk.level==='Medio') addAlert('Riesgo MEDIO: alumno a '+fmtDist(dist)+' del colegio.', '#f59e0b');
-      else addAlert('Riesgo BAJO: alumno cerca del perímetro ('+fmtDist(dist)+').', '#22c55e');
-    }
-    if(!outside && lastRisk && lastRisk!=='Bajo' && lastRisk!==null){
-      addAlert('✅ Alumno dentro de la geocerca del colegio.', '#22c55e');
-    }
-    if(outside && speedKmh!=null && speedKmh>15){
-      if(!window._vsLastSpeedAlert || (now-window._vsLastSpeedAlert)>60000){
-        window._vsLastSpeedAlert=now;
-        addAlert('Movimiento rápido: '+speedKmh.toFixed(1)+' km/h fuera del colegio.', '#f59e0b');
-      }
-    }
-    lastRisk=risk.level;
-  }
-
-  function onError(err){
-    setText('mon-gps-state','Error: '+(err&&err.message?err.message:'sin ubicación'));
-    setText('mon-mode','Activa permisos de ubicación (GPS)');
-  }
-
-  function start(){
-    initMap();
-    if(!navigator.geolocation){ setText('mon-gps-state','Geolocalización no soportada'); return; }
-    if(watchId!=null) return;
-    setText('mon-gps-state','Solicitando permiso de ubicación…');
-    watchId=navigator.geolocation.watchPosition(updatePosition,onError,{enableHighAccuracy:true,maximumAge:3000,timeout:12000});
-  }
-
-  function tryStart(){ if(document.getElementById('monitoreo')) start(); }
-  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',function(){ setTimeout(tryStart,700); });
-  else setTimeout(tryStart,700);
-  document.addEventListener('click',function(e){ var t=e.target; if(t && ((t.textContent||'').indexOf('Monitoreo')>=0 || (t.getAttribute&&t.getAttribute('href')==='#monitoreo'))) setTimeout(start,350); });
-  window.addEventListener('hashchange',function(){ if(location.hash.indexOf('monitoreo')>=0) setTimeout(start,350); });
+  // Iniciar polling cuando el DOM esté listo
+  document.addEventListener('DOMContentLoaded', function(){
+    setInterval(poll, POLL_MS);
+    console.log('[ViaSegura][RT] Escucha de incidencias activada (polling cada ' + POLL_MS + 'ms)');
+  });
 })();
 </script>
+
+<!-- ============================================================
+     VíaSegura · Mejora 2: Fix Heatmap — invalidateSize en tabs
+     ============================================================ -->
+<script>
+(function() {
+  'use strict';
+
+  /* Espera a que los mapas estén cargados y aplica invalidateSize
+     cada vez que una sección con mapa se hace visible.
+     También reactiva la capa de calor si fue removida estando oculta. */
+
+  function refreshAllMaps() {
+    // maps[] es la variable global definida en el bloque principal de Leaflet
+    if (typeof maps !== 'undefined') {
+      maps.forEach(function(m) {
+        if (!m || !m.map) return;
+        try { m.map.invalidateSize({ animate: false }); } catch(e){}
+        // Re-añadir capa de calor si no está en el mapa
+        if (m.heat && typeof m.map.hasLayer === 'function') {
+          try {
+            if (!m.map.hasLayer(m.heat)) { m.heat.addTo(m.map); }
+          } catch(e){}
+        }
+      });
+    }
+  }
+
+  /* Usar IntersectionObserver en cada .web-map para disparar invalidateSize
+     exactamente cuando el contenedor entra en viewport (p.ej. al hacer click en tab) */
+  function observeMapContainers() {
+    var mapEls = document.querySelectorAll('.web-map');
+    if (!mapEls.length) return;
+    if (!window.IntersectionObserver) {
+      // Fallback: resize global cada 2 s durante los primeros 10 s
+      var n = 0;
+      var iv = setInterval(function() { refreshAllMaps(); if(++n > 5) clearInterval(iv); }, 2000);
+      return;
+    }
+    var io = new IntersectionObserver(function(entries) {
+      entries.forEach(function(entry) {
+        if (entry.isIntersecting) {
+          // Dar 50 ms para que el display:block surta efecto
+          setTimeout(refreshAllMaps, 50);
+          setTimeout(refreshAllMaps, 300);
+        }
+      });
+    }, { threshold: 0.05 });
+    mapEls.forEach(function(el) { io.observe(el); });
+  }
+
+  /* También hook a clicks en web-nav-item (cambian de sección) */
+  function hookNavItems() {
+    document.querySelectorAll('.web-nav-item').forEach(function(el) {
+      el.addEventListener('click', function() {
+        setTimeout(refreshAllMaps, 80);
+        setTimeout(refreshAllMaps, 400);
+      });
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function() {
+      observeMapContainers();
+      hookNavItems();
+    });
+  } else {
+    observeMapContainers();
+    hookNavItems();
+  }
+})();
+</script>
+
+<!-- ============================================================
+     VíaSegura · Mejora 3: ESP32 + MQTT + Leaflet — Tiempo Real
+     ============================================================ -->
+<script>
+/* ----------------------------------------------------------------
+   PAYLOAD STRUCTURE FROM ESP32 (documentado aquí para referencia):
+
+   Topic: viasegura/gps
+   Payload: {
+     "lat":-16.4090, "lng":-71.5375, "alt":2335, "hdop":1.2,
+     "estudiante":"Mauricio", "id":"ESP32-001", "ts":1700000000
+   }
+
+   Topic: viasegura/geocerca
+   Payload: {
+     "evento":"SALIDA"|"ENTRADA",
+     "estudiante":"Mauricio", "colegio":"Tecsup", "ts":1700000000
+   }
+
+   Topic: viasegura/sos
+   Payload: {
+     "estudiante":"Mauricio",
+     "lat":-16.4090, "lng":-71.5375, "ts":1700000000
+   }
+---------------------------------------------------------------- */
+(function() {
+  'use strict';
+
+  var _mqttCfg = window.VIASEGURA_MQTT_CONFIG || (function(){ try{ return JSON.parse(localStorage.getItem('vs_mqtt_cfg')||'{}'); }catch(e){ return {}; } })();
+  var MQTT_HOST  = _mqttCfg.host || 'viasegura-mauricio.xyz';
+  var MQTT_PORT  = _mqttCfg.wsPort || 9001;
+  var MQTT_USER  = _mqttCfg.user || '';
+  var MQTT_PASS  = _mqttCfg.pass || '';
+  var MQTT_TOPIC = 'viasegura/#';
+
+  /* Mapa dedicado para el marcador del estudiante ESP32 */
+  var esp32Map    = null;
+  var esp32Marker = null;
+  var esp32Trail  = null;  // Polyline de trayectoria
+  var esp32Coords = [];
+  var mqttClient  = null;
+  var mqttReady   = false;
+
+  /* ── Crear mapa ESP32 en el panel (si existe el contenedor) ── */
+  function initEsp32Map() {
+    var el = document.getElementById('map-esp32-live');
+    if (!el || !window.L || typeof L.map !== 'function') return;
+    if (esp32Map) return;
+
+    esp32Map = L.map(el, { scrollWheelZoom: false, zoomControl: true })
+               .setView([-16.4090, -71.5375], 14);
+
+    // TileLayer OSM
+    try {
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19, attribution: '© OSM'
+      }).addTo(esp32Map);
+    } catch(e){}
+
+    // Marcador estudiante ESP32
+    var icon = L.divIcon({
+      className: '',
+      html: '<div style="width:18px;height:18px;border-radius:50%;background:#8b5cf6;border:3px solid #fff;box-shadow:0 0 10px #8b5cf688;"></div>',
+      iconSize: [18,18], iconAnchor: [9,9]
+    });
+    esp32Marker = L.marker([-16.4090,-71.5375], { icon: icon, zIndexOffset: 1000 })
+      .addTo(esp32Map).bindPopup('<b>ESP32 · Estudiante</b>');
+
+    // Polilínea de trayectoria
+    esp32Trail = L.polyline([], { color:'#8b5cf6', weight:3, opacity:.6 }).addTo(esp32Map);
+
+    setTimeout(function() { try { esp32Map.invalidateSize(); } catch(e){} }, 200);
+  }
+
+  /* ── Mover marcador estudiante en tiempo real ── */
+  function onGPSMessage(payload) {
+    var lat = payload.lat, lng = payload.lng;
+    if (!lat || !lng) return;
+
+    // Guardar en localStorage (compartido con android.html)
+    try {
+      localStorage.setItem('vs_student_pos', JSON.stringify({ lat: lat, lng: lng, ts: payload.ts || Date.now() }));
+    } catch(e){}
+
+    // Mover marcador en mapa ESP32
+    if (esp32Map && esp32Marker) {
+      esp32Marker.setLatLng([lat, lng]);
+      esp32Coords.push([lat, lng]);
+      if (esp32Trail) esp32Trail.setLatLngs(esp32Coords);
+      esp32Map.panTo([lat, lng], { animate: true, duration: 0.5 });
+    }
+
+    // Mover también en el mapa principal de incidencias si existe
+    if (typeof maps !== 'undefined') {
+      maps.forEach(function(m) {
+        if (!m || !m.map) return;
+        if (!m._esp32marker) {
+          var ic = window.L ? L.divIcon({
+            className:'',
+            html:'<div style="width:14px;height:14px;border-radius:50%;background:#8b5cf6;border:2px solid #fff;box-shadow:0 0 8px #8b5cf688;"></div>',
+            iconSize:[14,14], iconAnchor:[7,7]
+          }) : null;
+          if (ic) {
+            m._esp32marker = L.marker([lat,lng],{icon:ic}).addTo(m.map)
+              .bindPopup('<b>'+esc(payload.estudiante||'Estudiante')+'</b><br>ESP32 en vivo');
+          }
+        } else {
+          m._esp32marker.setLatLng([lat,lng]);
+        }
+      });
+    }
+
+    // Actualizar UI: chips de estado del estudiante
+    updateEstudianteChip('EN RUTA', '#22c55e');
+  }
+
+  /* ── Alerta de salida de geocerca ── */
+  function onGeocercaMessage(payload) {
+    var evento = (payload.evento||'').toUpperCase();
+    if (evento === 'SALIDA') {
+      triggerAlertBanner('⚠️ ' + esc(payload.estudiante||'Estudiante') + ' salió de la geocerca de ' + esc(payload.colegio||'colegio'), 'amber');
+      updateEstudianteChip('DESVIADO', '#f59e0b');
+      // BroadcastChannel → android.html
+      try {
+        if (window.BroadcastChannel) {
+          var bc = new BroadcastChannel('viasegura-realtime');
+          bc.postMessage({ type:'route_status', status:'amarillo', origen:'ESP32' });
+          bc.close();
+        }
+      } catch(e){}
+    } else if (evento === 'ENTRADA') {
+      updateEstudianteChip('LLEGÓ', '#22c55e');
+    }
+  }
+
+  /* ── Alerta SOS del ESP32 ── */
+  function onSOSMessage(payload) {
+    triggerAlertBanner('🆘 SOS · ' + esc(payload.estudiante||'Estudiante') + ' — ¡EMERGENCIA!', 'red');
+    updateEstudianteChip('SOS 🆘', '#ef4444');
+    // Audio de alarma
+    playSiren();
+    // BroadcastChannel → android
+    try {
+      if (window.BroadcastChannel) {
+        var bc = new BroadcastChannel('viasegura-realtime');
+        bc.postMessage({ type:'sos', lat: payload.lat, lng: payload.lng, estudiante: payload.estudiante });
+        bc.close();
+      }
+    } catch(e){}
+  }
+
+  /* ── Banner de alerta flotante ── */
+  function triggerAlertBanner(msg, severity) {
+    var colors = { red:'#ef4444', amber:'#f59e0b', green:'#22c55e' };
+    var bg = colors[severity] || '#1E40AF';
+    var div = document.createElement('div');
+    div.style.cssText = 'position:fixed;top:20px;right:20px;z-index:999999;background:'+bg+';color:#fff;'+
+      'padding:16px 20px;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.35);font-family:Inter,sans-serif;'+
+      'max-width:380px;font-weight:700;font-size:15px;animation:slideIn .3s ease;';
+    div.textContent = msg;
+    document.body.appendChild(div);
+    if (severity === 'red') {
+      var blink = setInterval(function() { div.style.opacity = div.style.opacity === '0.4' ? '1' : '0.4'; }, 400);
+      setTimeout(function() { clearInterval(blink); }, 5000);
+    }
+    setTimeout(function(){ div.style.opacity='0'; div.style.transition='opacity .5s'; }, 6000);
+    setTimeout(function(){ if(div.parentNode) div.parentNode.removeChild(div); }, 6600);
+  }
+
+  /* ── Chip de estado del estudiante ESP32 ── */
+  function updateEstudianteChip(txt, color) {
+    var chip = document.getElementById('esp32-status-chip');
+    if (chip) { chip.textContent = txt; chip.style.background = color; }
+  }
+
+  /* ── Sirena de audio ── */
+  function playSiren() {
+    try {
+      var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [880, 660, 880, 660].forEach(function(freq, i) {
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.frequency.value = freq; osc.type = 'sawtooth';
+        gain.gain.value = 0.25;
+        osc.start(ctx.currentTime + i * 0.2);
+        osc.stop(ctx.currentTime + i * 0.2 + 0.18);
+      });
+    } catch(e){}
+  }
+
+  function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+  /* ── Inicializar cliente MQTT.js (WebSocket) ── */
+  function initMQTT() {
+    if (typeof window.mqtt === 'undefined') {
+      console.warn('[VíaSegura][MQTT] mqtt.min.js no cargado. Carga js/mqtt.min.js antes de este script.');
+      // Escuchar por BroadcastChannel como fallback (android → web)
+      listenBroadcastChannel();
+      return;
+    }
+    try {
+      mqttClient = mqtt.connect('ws://' + MQTT_HOST + ':' + MQTT_PORT + '/mqtt', {
+        clientId: 'viasegura-panel-' + Math.random().toString(16).slice(2, 8),
+        username:  MQTT_USER,
+        password:  MQTT_PASS,
+        reconnectPeriod: 3000,
+        connectTimeout:  8000
+      });
+
+      mqttClient.on('connect', function() {
+        mqttReady = true;
+        console.log('[VíaSegura][MQTT] ✅ Conectado al broker:', MQTT_HOST);
+        mqttClient.subscribe(MQTT_TOPIC, function(err) {
+          if (err) console.warn('[VíaSegura][MQTT] Error suscripción:', err);
+          else console.log('[VíaSegura][MQTT] Suscrito a', MQTT_TOPIC);
+        });
+        // Actualizar chip de estado MQTT en UI
+        var chip = document.getElementById('mqtt-status-chip');
+        if (chip) { chip.textContent = '🟢 MQTT · Conectado'; chip.style.color='#22c55e'; }
+      });
+
+      mqttClient.on('message', function(topic, message) {
+        var payload = {};
+        try { payload = JSON.parse(message.toString()); } catch(e) { return; }
+
+        if (/\/gps$/.test(topic))      { onGPSMessage(payload); }
+        else if (/\/geocerca$/.test(topic)) { onGeocercaMessage(payload); }
+        else if (/\/sos$/.test(topic))      { onSOSMessage(payload); }
+      });
+
+      mqttClient.on('error', function(err) {
+        console.warn('[VíaSegura][MQTT] Error:', err.message);
+        var chip = document.getElementById('mqtt-status-chip');
+        if (chip) { chip.textContent = '🔴 MQTT · Sin conexión'; chip.style.color='#ef4444'; }
+      });
+
+      mqttClient.on('close', function() {
+        mqttReady = false;
+        var chip = document.getElementById('mqtt-status-chip');
+        if (chip) { chip.textContent = '🟡 MQTT · Reconectando…'; chip.style.color='#f59e0b'; }
+      });
+
+    } catch(err) {
+      console.warn('[VíaSegura][MQTT] No se pudo iniciar:', err);
+      listenBroadcastChannel();
+    }
+  }
+
+  /* ── Fallback: BroadcastChannel desde android.html ── */
+  function listenBroadcastChannel() {
+    try {
+      if (!window.BroadcastChannel) return;
+      var bc = new BroadcastChannel('viasegura-realtime');
+      bc.addEventListener('message', function(e) {
+        var d = e.data || {};
+        if (d.type === 'incidencia')   { onGPSMessage(d); }
+        if (d.type === 'route_status') { /* ya manejado por semáforo android */ }
+        if (d.type === 'sos')          { onSOSMessage(d); }
+      });
+      console.log('[VíaSegura][BC] Escuchando BroadcastChannel viasegura-realtime');
+    } catch(e){}
+  }
+
+  /* ── Init ── */
+  function init() {
+    initEsp32Map();
+    initMQTT();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+
+  // Exponer para debug en consola
+  window.vsMqttSend = function(topic, payload) {
+    if (mqttClient && mqttReady) {
+      mqttClient.publish(topic, JSON.stringify(payload));
+    }
+  };
+  window.vsSimulateSOS = function() { onSOSMessage({ estudiante:'Simulación', lat:-16.4090, lng:-71.5375 }); };
+  window.vsSimulateGPS = function(lat, lng) { onGPSMessage({ lat: lat||(-16.4090), lng: lng||(-71.5375), estudiante:'Mauricio', id:'ESP32-SIM' }); };
+
+})();
+</script>
+
+<!-- ============================================================
+     VíaSegura Control Center · RFID & Historial de Emergencias
+     ============================================================ -->
+<script>
+(function() {
+  'use strict';
+
+  var rfidCards = JSON.parse(localStorage.getItem('vs_rfid_cards') || '[]');
+  if (!rfidCards.length) {
+    rfidCards = [
+      { uid: '04:A1:7C:2B', student: 'EST-001 · Juan Pérez', status: 'Activa', lastSeen: '—' },
+      { uid: '04:F8:12:9E', student: 'EST-002 · Lucía Torres', status: 'Activa', lastSeen: '—' }
+    ];
+  }
+
+  var emergHistory = JSON.parse(localStorage.getItem('vs_emerg_history') || '[]');
+
+  function limaNow() {
+    try {
+      return new Intl.DateTimeFormat('es-PE', {
+        timeZone: 'America/Lima', dateStyle: 'short', timeStyle: 'medium', hour12: false
+      }).format(new Date());
+    } catch (e) { return new Date().toLocaleString('es-PE'); }
+  }
+
+  function escHtml(s) {
+    return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  function renderRfid() {
+    var tbl = document.getElementById('vs-rfid-table');
+    if (!tbl) return;
+    while (tbl.rows.length > 1) tbl.deleteRow(1);
+    rfidCards.forEach(function (c, idx) {
+      var tr = tbl.insertRow(-1);
+      var chipCls = c.status === 'Activa' ? 'chip-green' : 'chip-neutral';
+      tr.innerHTML =
+        '<td><code>' + escHtml(c.uid) + '</code></td>' +
+        '<td>' + escHtml(c.student) + '</td>' +
+        '<td><span class="chip ' + chipCls + '">' + escHtml(c.status) + '</span></td>' +
+        '<td>' + escHtml(c.lastSeen) + '</td>' +
+        '<td style="display:flex;gap:6px;">' +
+          '<button type="button" class="btn btn-outline btn-sm" style="width:auto;padding:4px 8px;" onclick="vsRfidToggle(' + idx + ')">' + (c.status === 'Activa' ? 'Desactivar' : 'Activar') + '</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" style="width:auto;padding:4px 8px;" onclick="vsRfidReplace(' + idx + ')">Reemplazar</button>' +
+        '</td>';
+    });
+    try { localStorage.setItem('vs_rfid_cards', JSON.stringify(rfidCards)); } catch (e) {}
+  }
+
+  window.vsRfidAdd = function () {
+    var uid = (document.getElementById('rfid-uid-in') || {}).value || '';
+    var est = (document.getElementById('rfid-est-in') || {}).value || '';
+    uid = uid.trim().toUpperCase(); est = est.trim();
+    if (!uid || !est) return;
+    rfidCards.unshift({ uid: uid, student: est, status: 'Activa', lastSeen: limaNow() });
+    document.getElementById('rfid-uid-in').value = '';
+    document.getElementById('rfid-est-in').value = '';
+    renderRfid();
+  };
+
+  window.vsRfidToggle = function (idx) {
+    if (!rfidCards[idx]) return;
+    rfidCards[idx].status = rfidCards[idx].status === 'Activa' ? 'Desactivada' : 'Activa';
+    renderRfid();
+  };
+
+  window.vsRfidReplace = function (idx) {
+    if (!rfidCards[idx]) return;
+    var nuevo = prompt('Nuevo UID para ' + rfidCards[idx].student + ':', rfidCards[idx].uid);
+    if (nuevo && nuevo.trim()) {
+      rfidCards[idx].uid = nuevo.trim().toUpperCase();
+      rfidCards[idx].status = 'Activa';
+      rfidCards[idx].lastSeen = limaNow();
+      renderRfid();
+    }
+  };
+
+  var STATES = ['Recibida', 'En revisión', 'En atención', 'Resuelta'];
+  function renderEmerg() {
+    var tbl = document.getElementById('vs-emerg-table');
+    if (!tbl) return;
+    while (tbl.rows.length > 1) tbl.deleteRow(1);
+    if (!emergHistory.length) {
+      var empty = tbl.insertRow(-1);
+      empty.innerHTML = '<td colspan="6" style="text-align:center;color:var(--text-muted);">Sin emergencias registradas en esta sesión.</td>';
+      return;
+    }
+    emergHistory.forEach(function (em, idx) {
+      var tr = tbl.insertRow(-1);
+      var cls = em.state === 'Resuelta' ? 'chip-green' : em.state === 'En atención' ? 'chip-amber' : 'chip-red';
+      tr.innerHTML =
+        '<td><code>' + escHtml(em.id) + '</code></td>' +
+        '<td>' + escHtml(em.origin) + '</td>' +
+        '<td>' + escHtml(em.loc) + '</td>' +
+        '<td>' + escHtml(em.time) + '</td>' +
+        '<td><span class="chip ' + cls + '">' + escHtml(em.state) + '</span></td>' +
+        '<td><button type="button" class="btn btn-primary btn-sm" style="width:auto;padding:4px 10px;" onclick="vsEmergAdvance(' + idx + ')">Avanzar estado</button></td>';
+    });
+    try { localStorage.setItem('vs_emerg_history', JSON.stringify(emergHistory)); } catch (e) {}
+  }
+
+  window.vsEmergAdvance = function (idx) {
+    if (!emergHistory[idx]) return;
+    var cur = STATES.indexOf(emergHistory[idx].state);
+    if (cur < STATES.length - 1) emergHistory[idx].state = STATES[cur + 1];
+    renderEmerg();
+  };
+
+  if (window.BroadcastChannel) {
+    try {
+      var bc = new BroadcastChannel('viasegura-realtime');
+      bc.addEventListener('message', function (ev) {
+        if (ev.data && ev.data.type === 'sos') {
+          emergHistory.unshift({
+            id: 'SOS-' + Date.now().toString(36).toUpperCase(),
+            origin: ev.data.estudiante || 'App Estudiante',
+            loc: ev.data.lat ? (Number(ev.data.lat).toFixed(5) + ', ' + Number(ev.data.lng).toFixed(5)) : 'Sin GPS',
+            time: limaNow(),
+            state: 'Recibida'
+          });
+          renderEmerg();
+        }
+      });
+    } catch (e) {}
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { renderRfid(); renderEmerg(); });
+  } else {
+    renderRfid(); renderEmerg();
+  }
+})();
+</script>
+
+<!-- ============================================================
+     VíaSegura Smart Vision · MediaPipe Pose + MQTT Independiente
+     Módulo de Innovación (procesamiento local, sin reconocimiento facial)
+     ============================================================ -->
+<script>
+(function ViaSeguraSmartVision(global) {
+  'use strict';
+
+  var DEVICE_ID = 'SMART-VISION-01';
+  var ESP32_ID  = 'ESP32-STATION-01';
+  var TOPICS = {
+    estado:     'viasegura/vision/estado',
+    movimiento: 'viasegura/vision/movimiento',
+    desviacion: 'viasegura/vision/desviacion',
+    alerta:     'viasegura/vision/alerta',
+    conexion:   'viasegura/vision/conexion',
+    comando:    'viasegura/vision/comando'
+  };
+
+  var calib = {
+    centerX: 0.50,
+    tolPct: 18,       // % del ancho desde el centro
+    minConf: 0.60,
+    confirmSec: 2.0,
+    physicalMeters: null
+  };
+  try {
+    var saved = JSON.parse(localStorage.getItem('vs_vision_calib') || 'null');
+    if (saved) Object.assign(calib, saved);
+  } catch (e) {}
+
+  var poseInstance = null;
+  var poseActive = false;
+  var trail = []; // { x, y, ts } últimos 2s
+  var lastDetectionTs = 0;
+  var devStartTs = 0;
+  var fallFrames = 0;
+  var lastShoulderY = null;
+  var lastState = 'desconocido';
+  var lastMqttPubTs = 0;
+  var eventLog = [];
+
+  function limaTime() {
+    try {
+      return new Intl.DateTimeFormat('es-PE', {
+        timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit', second: '2-digit'
+      }).format(new Date());
+    } catch (e) {
+      return new Date().toLocaleTimeString('es-PE');
+    }
+  }
+
+  function addEvent(text) {
+    eventLog.unshift({ text: text, time: limaTime() });
+    if (eventLog.length > 10) eventLog.pop();
+    var el = document.getElementById('sv-event-log');
+    if (!el) return;
+    el.innerHTML = eventLog.map(function (ev) {
+      return '<div class="sv-event-row"><span>' + ev.text + '</span><span style="color:var(--text-muted);white-space:nowrap;">' + ev.time + '</span></div>';
+    }).join('');
+  }
+
+  function pubVision(topic, data) {
+    try {
+      var cli = (global.VsMQTT && global.VsMQTT.state && global.VsMQTT.state.client);
+      if (!cli || !cli.connected) return;
+      cli.publish(topic, JSON.stringify(Object.assign({
+        deviceId: DEVICE_ID,
+        ts: new Date().toISOString()
+      }, data || {})));
+    } catch (e) {}
+  }
+
+  function updateEspBadge() {
+    var badge = document.getElementById('sv-esp-badge');
+    if (!badge) return;
+    var ok = Boolean(global.VsMQTT && global.VsMQTT.state && global.VsMQTT.state.connected);
+    badge.textContent = ok ? 'ESP32: Conectado' : 'ESP32: Desconectado';
+    badge.className = 'sv-badge ' + (ok ? 'sv-badge-on' : 'sv-badge-off');
+  }
+  setInterval(updateEspBadge, 2500);
+
+  global.vsSetEsp32Mode = function (mode, btn) {
+    var labelMap = { gps: 'GPS', smart_vision: 'Smart Vision', estacion: 'Estación' };
+    var st = document.getElementById('sv-esp-mode-status');
+    if (st) st.innerHTML = 'Modo actual: <b>' + (labelMap[mode] || mode) + '</b> (SOS mantiene prioridad máxima)';
+    if (btn && btn.parentElement) {
+      btn.parentElement.querySelectorAll('button').forEach(function (b) {
+        b.className = 'btn btn-sm ' + (b === btn ? 'btn-primary' : 'btn-outline');
+        b.style.width = 'auto';
+      });
+    }
+    try {
+      var cli = (global.VsMQTT && global.VsMQTT.state && global.VsMQTT.state.client);
+      if (cli && cli.connected) {
+        cli.publish('viasegura/modo/' + ESP32_ID, JSON.stringify({ modo: mode, ts: Date.now() }));
+      }
+    } catch (e) {}
+    addEvent('🔌 Modo ESP32 cambiado a ' + (labelMap[mode] || mode));
+  };
+
+  function setStatusUI(estado, confPct, devPct, msg) {
+    var sb = document.getElementById('sv-status-badge');
+    if (sb) {
+      var cls = estado === 'verde' ? 'sv-badge-on' : estado === 'amarillo' ? 'sv-badge-warn' : estado === 'rojo' ? 'sv-badge-danger' : 'sv-badge-off';
+      sb.className = 'sv-badge ' + cls;
+      sb.textContent = estado === 'verde' ? 'EN ZONA' : estado === 'amarillo' ? 'DESVIACIÓN' : estado === 'rojo' ? 'FUERA DE ZONA' : 'SIN DETECCIÓN';
+    }
+    var cl = document.getElementById('sv-conf-label');
+    if (cl) cl.textContent = confPct !== null ? ('Confianza: ' + (confPct >= 70 ? 'Alta' : 'Baja') + ' (' + confPct + '%)') : 'Confianza: Sin detección';
+    var ch = document.getElementById('sv-conf-hud');
+    if (ch) ch.textContent = confPct !== null ? (confPct + '% CONF') : 'SIN POSE';
+
+    var devEl = document.getElementById('vs-hud-dev');
+    if (devEl && devPct !== null) {
+      if (calib.physicalMeters && calib.physicalMeters > 0) {
+        devEl.textContent = ((devPct / 100) * calib.physicalMeters).toFixed(2) + ' m';
+      } else {
+        devEl.textContent = Math.round(devPct) + '% (sin cal. m)';
+      }
+    }
+  }
+
+  function onPoseResults(results) {
+    var canvas = document.getElementById('vs-scanner-canvas');
+    var video  = document.getElementById('vs-scanner-video');
+    if (!canvas || !video || !video.videoWidth) return;
+    if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
+    if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
+
+    var ctx = canvas.getContext('2d');
+    var w = canvas.width, h = canvas.height;
+    var now = Date.now();
+
+    // 1. Cuadrícula de escaneo (cada 60px)
+    ctx.save();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.lineWidth = 1;
+    for (var gx = 0; gx < w; gx += 60) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke(); }
+    for (var gy = 0; gy < h; gy += 60) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke(); }
+
+    // 2. Línea central de referencia y corredor
+    var cPx = w * calib.centerX;
+    var tolPx = w * (calib.tolPct / 100);
+    ctx.setLineDash([8, 6]);
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.beginPath(); ctx.moveTo(cPx, 0); ctx.lineTo(cPx, h); ctx.stroke();
+    ctx.setLineDash([]);
+
+    var lm = results && results.poseLandmarks;
+    var estado = 'desconocido';
+    var confPct = null;
+    var devPct = null;
+    var tipoMov = 'sin_deteccion';
+
+    if (lm && lm.length > 12) {
+      lastDetectionTs = now;
+      // Confianza promedio de puntos clave (nariz y hombros)
+      var vis = ((lm[0].visibility || 0) + (lm[11].visibility || 0) + (lm[12].visibility || 0)) / 3;
+      confPct = Math.round(vis * 100);
+
+      // Centro corporal (promedio hombros 11 y 12, o nariz 0)
+      var cx = (lm[11].x + lm[12].x) / 2;
+      var cy = (lm[11].y + lm[12].y) / 2;
+      var bodyX = cx * w, bodyY = cy * h;
+
+      // Trayectoria histórica (últimos 2 s) — mapa de intensidad de movimiento
+      trail.push({ x: bodyX, y: bodyY, ts: now });
+      trail = trail.filter(function (p) { return (now - p.ts) <= 2000; });
+
+      for (var i = 0; i < trail.length; i++) {
+        var alpha = ((now - trail[i].ts) <= 2000) ? (1 - (now - trail[i].ts) / 2000) * 0.55 : 0;
+        ctx.fillStyle = 'rgba(249, 115, 22, ' + alpha.toFixed(2) + ')';
+        ctx.beginPath(); ctx.arc(trail[i].x, trail[i].y, 12, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Dibujar esqueleto MediaPipe
+      if (typeof global.drawConnectors === 'function' && global.POSE_CONNECTIONS) {
+        global.drawConnectors(ctx, lm, global.POSE_CONNECTIONS, { color: '#38bdf8', lineWidth: 2 });
+      }
+      if (typeof global.drawLandmarks === 'function') {
+        global.drawLandmarks(ctx, lm, { color: '#22c55e', lineWidth: 1, radius: 3 });
+      }
+
+      // Evaluar desviación respecto al centro calibrado
+      var diffNorm = Math.abs(cx - calib.centerX);
+      var tolNorm  = calib.tolPct / 100;
+      devPct = (diffNorm * 100);
+
+      if (vis < calib.minConf) {
+        estado = 'desconocido';
+        tipoMov = 'baja_confianza';
+      } else if (diffNorm > tolNorm) {
+        if (!devStartTs) devStartTs = now;
+        if ((now - devStartTs) >= calib.confirmSec * 1000) {
+          estado = 'rojo';
+          tipoMov = 'fuera_de_zona';
+        } else {
+          estado = 'amarillo';
+          tipoMov = 'desviacion_transitoria';
+        }
+      } else if (diffNorm > tolNorm * 0.85) {
+        devStartTs = 0;
+        estado = 'amarillo';
+        tipoMov = 'aproximacion_limite';
+      } else {
+        devStartTs = 0;
+        estado = 'verde';
+        tipoMov = 'en_zona';
+      }
+
+      // Detección experimental de posible caída (cambio vertical brusco > 30% por 2 frames)
+      if (lastShoulderY !== null && (cy - lastShoulderY) > 0.30) {
+        fallFrames++;
+        if (fallFrames >= 2) {
+          var fb = document.getElementById('sv-fall-banner');
+          if (fb) fb.classList.add('is-visible');
+          addEvent('⚠️ Verificación requerida: posible caída o cambio brusco');
+          pubVision(TOPICS.alerta, { estado: 'amarillo', confianza: vis, tipoMovimiento: 'caida_experimental' });
+          fallFrames = 0;
+        }
+      } else {
+        fallFrames = 0;
+      }
+      lastShoulderY = cy;
+
+      // Límites laterales del corredor
+      var limColor = estado === 'rojo' ? '#ef4444' : estado === 'amarillo' ? '#f59e0b' : '#22c55e';
+      ctx.strokeStyle = limColor;
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(cPx - tolPx, 0); ctx.lineTo(cPx - tolPx, h); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cPx + tolPx, 0); ctx.lineTo(cPx + tolPx, h); ctx.stroke();
+
+      // Punto de centro corporal
+      ctx.fillStyle = limColor;
+      ctx.beginPath(); ctx.arc(bodyX, bodyY, 7, 0, Math.PI * 2); ctx.fill();
+    } else if (lastDetectionTs && (now - lastDetectionTs) > 3000) {
+      estado = 'rojo';
+      tipoMov = 'sin_persona_3s';
+    }
+
+    ctx.restore();
+
+    if (estado !== lastState) {
+      lastState = estado;
+      if (estado === 'verde') addEvent('✅ Movimiento normal dentro de zona');
+      else if (estado === 'amarillo') addEvent('🟡 Desviación o aproximación al límite');
+      else if (estado === 'rojo') addEvent('🔴 Salida de zona / sin detección > 3s');
+      pubVision(TOPICS.estado, { estado: estado, confianza: confPct ? confPct / 100 : 0, tipoMovimiento: tipoMov });
+      if (estado === 'amarillo' || estado === 'rojo') {
+        pubVision(TOPICS.desviacion, { estado: estado, confianza: confPct ? confPct / 100 : 0, tipoMovimiento: tipoMov, desvioPct: devPct });
+      }
+    } else if (now - lastMqttPubTs > 2000 && estado !== 'desconocido') {
+      lastMqttPubTs = now;
+      pubVision(TOPICS.movimiento, { estado: estado, confianza: confPct ? confPct / 100 : 0, tipoMovimiento: tipoMov });
+    }
+
+    setStatusUI(estado, confPct, devPct);
+  }
+
+  function initMediaPipeLoop() {
+    var video = document.getElementById('vs-scanner-video');
+    var pb = document.getElementById('sv-pose-badge');
+    if (!video || poseActive) return;
+
+    if (typeof global.Pose !== 'function') {
+      if (pb) { pb.textContent = 'MediaPipe: Fallback Canvas'; pb.className = 'sv-badge sv-badge-warn'; }
+      return;
+    }
+    try {
+      poseInstance = new global.Pose({
+        locateFile: function (f) { return 'https://cdn.jsdelivr.net/npm/@mediapipe/pose/' + f; }
+      });
+      poseInstance.setOptions({
+        modelComplexity: 1,
+        smoothLandmarks: true,
+        minDetectionConfidence: calib.minConf,
+        minTrackingConfidence: 0.5
+      });
+      poseInstance.onResults(onPoseResults);
+      poseActive = true;
+      if (pb) { pb.textContent = 'MediaPipe Pose: Activo'; pb.className = 'sv-badge sv-badge-on'; }
+      addEvent('✅ Escaneo corporal MediaPipe Pose iniciado');
+      pubVision(TOPICS.conexion, { estado: 'online', confianza: 1, tipoMovimiento: 'inicio_camara' });
+
+      (function frameLoop() {
+        if (!poseActive) return;
+        if (video.readyState >= 2 && !video.paused && !video.ended) {
+          poseInstance.send({ image: video }).catch(function () {});
+        }
+        requestAnimationFrame(frameLoop);
+      })();
+    } catch (e) {
+      if (pb) { pb.textContent = 'MediaPipe: Error'; pb.className = 'sv-badge sv-badge-danger'; }
+    }
+  }
+
+  function bindCalibrationUI() {
+    var tol = document.getElementById('sv-cal-tol');
+    var conf = document.getElementById('sv-cal-conf');
+    var tm = document.getElementById('sv-cal-time');
+    var mt = document.getElementById('sv-cal-meters');
+    if (tol) {
+      tol.value = calib.tolPct;
+      document.getElementById('sv-cal-tol-val').textContent = calib.tolPct + '%';
+      tol.addEventListener('input', function () {
+        calib.tolPct = Number(this.value);
+        document.getElementById('sv-cal-tol-val').textContent = calib.tolPct + '%';
+        try { localStorage.setItem('vs_vision_calib', JSON.stringify(calib)); } catch (e) {}
+      });
+    }
+    if (conf) {
+      conf.value = Math.round(calib.minConf * 100);
+      document.getElementById('sv-cal-conf-val').textContent = conf.value + '%';
+      conf.addEventListener('input', function () {
+        calib.minConf = Number(this.value) / 100;
+        document.getElementById('sv-cal-conf-val').textContent = this.value + '%';
+        if (poseInstance) poseInstance.setOptions({ minDetectionConfidence: calib.minConf });
+        try { localStorage.setItem('vs_vision_calib', JSON.stringify(calib)); } catch (e) {}
+      });
+    }
+    if (tm) {
+      tm.value = calib.confirmSec;
+      document.getElementById('sv-cal-time-val').textContent = calib.confirmSec.toFixed(1) + ' s';
+      tm.addEventListener('input', function () {
+        calib.confirmSec = Number(this.value);
+        document.getElementById('sv-cal-time-val').textContent = calib.confirmSec.toFixed(1) + ' s';
+        try { localStorage.setItem('vs_vision_calib', JSON.stringify(calib)); } catch (e) {}
+      });
+    }
+    if (mt) {
+      if (calib.physicalMeters) mt.value = calib.physicalMeters;
+      mt.addEventListener('change', function () {
+        var v = parseFloat(this.value);
+        calib.physicalMeters = (!isNaN(v) && v > 0) ? v : null;
+        try { localStorage.setItem('vs_vision_calib', JSON.stringify(calib)); } catch (e) {}
+      });
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    bindCalibrationUI();
+    setTimeout(function () {
+      var video = document.getElementById('vs-scanner-video');
+      if (video) {
+        video.addEventListener('playing', initMediaPipeLoop);
+      }
+    }, 400);
+  });
+
+  global.ViaSeguraSmartVision = {
+    getCalib: function () { return Object.assign({}, calib); },
+    setCenter: function (xNorm) {
+      calib.centerX = Math.max(0.15, Math.min(0.85, Number(xNorm) || 0.5));
+      try { localStorage.setItem('vs_vision_calib', JSON.stringify(calib)); } catch (e) {}
+      addEvent('🎯 Centro calibrado a ' + calib.centerX.toFixed(2));
+    }
+  };
+})(window);
+</script>
+
 </body>
 </html>

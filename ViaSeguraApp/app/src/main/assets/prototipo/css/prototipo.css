@@ -755,3 +755,11 @@ body.app-mode .phone .bottom-nav { position: fixed; }
   font-size: 10px; padding: 5px 9px; border-radius: 8px;
 }
 .camera-heat-legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 4px; vertical-align: middle; }
+
+/* Animación de pulso de peligro para el semáforo y tarjetas */
+@keyframes vs-pulse-rojo {
+  0% { box-shadow: 0 0 6px rgba(239, 68, 68, 0.4); transform: scale(1); filter: brightness(1); }
+  50% { box-shadow: 0 0 22px rgba(239, 68, 68, 0.95); transform: scale(1.02); filter: brightness(1.2); }
+  100% { box-shadow: 0 0 6px rgba(239, 68, 68, 0.4); transform: scale(1); filter: brightness(1); }
+}
+

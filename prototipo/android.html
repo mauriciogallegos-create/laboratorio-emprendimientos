@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
@@ -8,6 +8,75 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/prototipo.css">
+<!-- ===== LEAFLET OSM (Mapa offline-capable) ===== -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.min.css" crossorigin=""/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.min.js" crossorigin=""></script>
+<!-- Estilos mapa recorrido -->
+<style>
+#recorrido-map { width:100%; height:220px; border-radius:12px; overflow:hidden; z-index:1; position:relative; }
+/* Quick-report buttons */
+.quick-report-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px; }
+.quick-report-btn {
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:8px; padding:18px 10px; border-radius:16px; border:2px solid var(--border);
+  background:var(--surface); color:var(--text); font-size:12px; font-weight:700;
+  text-align:center; cursor:pointer; transition:transform .15s, border-color .15s, background .15s;
+  box-shadow:0 2px 8px rgba(0,0,0,.08);
+}
+.quick-report-btn .qr-icon { font-size:36px; line-height:1; }
+.quick-report-btn:active { transform:scale(.94); }
+.quick-report-btn.qr-peligro  { border-color:#ef4444; }
+.quick-report-btn.qr-veloz    { border-color:#f59e0b; }
+.quick-report-btn.qr-sospecho { border-color:#8b5cf6; }
+.quick-report-btn.qr-aglo     { border-color:#3b82f6; }
+.quick-report-btn.qr-peligro:active  { background:#fef2f2; }
+.quick-report-btn.qr-veloz:active    { background:#fffbeb; }
+.quick-report-btn.qr-sospecho:active { background:#f5f3ff; }
+.quick-report-btn.qr-aglo:active     { background:#eff6ff; }
+#report-confirm {
+  display:none; background:#dcfce7; border:1px solid #22c55e; border-radius:12px;
+  padding:14px; text-align:center; font-weight:700; font-size:14px; color:#166534;
+  margin-bottom:16px; animation: fadeInUp .3s ease;
+}
+@keyframes fadeInUp { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:translateY(0); } }
+/* Leaflet fix para WebView + modo oscuro en mapa */
+.leaflet-container { font-family: inherit !important; }
+.leaflet-control-attribution { font-size:9px !important; background:rgba(255,255,255,.72) !important; padding:1px 5px !important; }
+body.dark-mode .leaflet-tile-pane,
+body.dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.92); }
+body.dark-mode .leaflet-control-attribution,
+body.dark .leaflet-control-attribution { background:rgba(15,23,42,.78) !important; color:#cbd5e1 !important; }
+/* Semáforo horizontal compacto profesional */
+.vs-semaforo-compact {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  border-radius:12px; padding:10px 14px; margin-bottom:12px;
+  border:1px solid var(--border); background:var(--surface);
+  box-shadow:var(--shadow); transition:border-color .3s, background .3s;
+}
+.vs-semaforo-compact[data-state="verde"]    { border-left:5px solid #22c55e; }
+.vs-semaforo-compact[data-state="amarillo"] { border-left:5px solid #f59e0b; }
+.vs-semaforo-compact[data-state="rojo"]     { border-left:5px solid #ef4444; background:var(--danger-bg); }
+.vs-semaforo-compact[data-state="gris"]     { border-left:5px solid #64748b; }
+.vs-sem-lights { display:flex; align-items:center; gap:5px; background:#0F2A4A; padding:5px 8px; border-radius:999px; flex-shrink:0; }
+.vs-sem-dot { width:11px; height:11px; border-radius:50%; opacity:.22; transition:opacity .25s, box-shadow .25s; }
+.vs-sem-dot.verde    { background:#22c55e; }
+.vs-sem-dot.amarillo { background:#f59e0b; }
+.vs-sem-dot.rojo     { background:#ef4444; }
+.vs-sem-dot.gris     { background:#94a3b8; }
+.vs-sem-dot.is-on    { opacity:1; box-shadow:0 0 8px currentColor; }
+.vs-sem-meta { display:flex; flex-wrap:wrap; gap:8px; font-size:11px; color:var(--text-muted); margin-top:4px; }
+.vs-net-badge {
+  display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:600;
+  padding:3px 9px; border-radius:999px; background:rgba(255,255,255,.14); color:#fff;
+}
+.vs-dir-tabs { display:flex; gap:6px; margin-bottom:12px; }
+.vs-dir-tab {
+  flex:1; padding:8px 10px; border-radius:8px; border:1px solid var(--border);
+  background:var(--surface); color:var(--text); font-size:12px; font-weight:600; cursor:pointer;
+}
+.vs-dir-tab.active { background:var(--primary); color:#fff; border-color:var(--primary); }
+#padre-map { width:100%; height:200px; border-radius:12px; overflow:hidden; margin-bottom:12px; z-index:1; }
+</style>
 </head>
 <body class="app-mode">
 
@@ -274,40 +343,44 @@
     <!-- HOME ESTUDIANTE -->
     <div id="home" class="phone">
       <div class="phone-label">8 · Home Estudiante</div>
-      <div class="status-bar"><span class="status-bar-time"></span><span>📶 🔋</span></div>
+      <div class="status-bar"><span class="status-bar-time"></span><span class="vs-net-badge" data-net-status>● En línea</span></div>
       <div class="topbar">
         <span class="topbar-title">🛡 VíaSegura</span>
         <span class="topbar-icon" style="background:var(--primary-light);">👤</span>
       </div>
       <div class="content">
-        <h2 class="greeting" data-home-name>Hola, Juan</h2>
-        <p class="subtitle" style="margin-bottom:16px;" data-home-subtitle>I.E. Micaela Bastidas · Cercado, Arequipa</p>
-        <div class="card card-row" style="margin-bottom:16px;">
+        <h2 class="greeting" data-home-name>Hola, Estudiante</h2>
+        <p class="subtitle" style="margin-bottom:14px;" data-home-subtitle>I.E. · Arequipa, Perú</p>
+        <div class="card card-row" style="margin-bottom:14px;">
           <img class="inst-thumb" data-home-photo src="img/colegio-primaria.jpg" alt="Foto de la I.E.">
           <div style="flex:1;">
-            <div class="body" style="font-weight:600;" data-home-institution>I.E. Micaela Bastidas</div>
-            <div class="body-sm">Institución verificada ✓</div>
+            <div class="body" style="font-weight:600;" data-home-institution>Institución Educativa</div>
+            <div class="body-sm">Institución verificada</div>
           </div>
-          <span class="chip chip-green">Activa</span>
+          <span class="chip chip-neutral" data-home-conn-chip>Conectado</span>
         </div>
-        <div class="status-card">
-          <div class="status-circle green">✓</div>
-          <div class="status-text green">No estás en recorrido</div>
-          <p class="body-sm" style="margin-top:6px;">Estás a salvo en casa. Cuando salgas, activa tu recorrido.</p>
+        <div class="status-card" data-home-status-card>
+          <div class="status-circle" style="background:#e2e8f0;color:#475569;">○</div>
+          <div class="status-text" style="color:var(--text-muted);" data-home-journey-state>Sin recorrido activo</div>
+          <p class="body-sm" style="margin-top:6px;" data-home-journey-desc>Inicia tu recorrido al salir para activar el seguimiento GPS y el semáforo de seguridad.</p>
         </div>
-        <button class="btn btn-success" style="margin-bottom:16px;">▶ INICIAR RECORRIDO</button>
-        <div class="quick-grid">
-          <a class="quick-item"><div style="font-size:22px;">🗺</div><span>Mi ruta</span></a>
-          <a class="quick-item"><div style="font-size:22px;">🛡</div><span>Puntos seguros</span></a>
-          <a class="quick-item"><div style="font-size:22px;">📢</div><span>Reportar incidente</span></a>
+        <div class="vs-dir-tabs" role="group" aria-label="Dirección del recorrido">
+          <button type="button" class="vs-dir-tab active" data-dir="ida" onclick="vsSelectDirection('ida', this)">Ida (Casa → I.E.)</button>
+          <button type="button" class="vs-dir-tab" data-dir="retorno" onclick="vsSelectDirection('retorno', this)">Retorno (I.E. → Casa)</button>
         </div>
-        <button class="emergency-btn">🚨<br>EMERGENCIA</button>
+        <button class="btn btn-success" id="btn-start-smart-journey" style="margin-bottom:14px;" onclick="vsStartSmartJourney()">▶ INICIAR RECORRIDO</button>
+        <div class="quick-grid" style="grid-template-columns:repeat(4,1fr); gap:8px;">
+          <a class="quick-item" href="#recorrido"><div style="font-size:20px;">🗺</div><span>Mi ruta</span></a>
+          <a class="quick-item" href="#seguros"><div style="font-size:20px;">🛡</div><span>Seguros</span></a>
+          <a class="quick-item" href="#incidencia"><div style="font-size:20px;">📢</div><span>Reportar</span></a>
+          <a class="quick-item" href="#historial"><div style="font-size:20px;">🕒</div><span>Historial</span></a>
+        </div>
       </div>
       <div class="bottom-nav">
-        <a class="nav-item active"><span class="nav-icon">🏠</span>Inicio</a>
-        <a class="nav-item"><span class="nav-icon">🗺</span>Ruta</a>
-        <a class="nav-item"><span class="nav-icon">🛡</span>Seguros</a>
-        <a class="nav-item"><span class="nav-icon">👤</span>Perfil</a>
+        <a class="nav-item active" href="#home"><span class="nav-icon">🏠</span>Inicio</a>
+        <a class="nav-item" href="#recorrido"><span class="nav-icon">🗺</span>Ruta</a>
+        <a class="nav-item" href="#seguros"><span class="nav-icon">🛡</span>Seguros</a>
+        <a class="nav-item" href="#perfil"><span class="nav-icon">👤</span>Perfil</a>
       </div>
     </div>
 
@@ -316,27 +389,59 @@
       <div class="phone-label">9 · Recorrido Activo</div>
       <div class="status-bar"><span class="status-bar-time"></span><span>📶 🔋</span></div>
       <!-- Header dinámico con color del semáforo -->
-      <div id="recorrido-header" style="background:var(--success); color:#fff; text-align:center; padding:12px; font-weight:700; font-size:14px; letter-spacing:1px; transition:background .5s;"> RECORRIDO ACTIVO</div>
+      <div id="recorrido-header" style="background:#475569; color:#fff; text-align:center; padding:12px; font-weight:700; font-size:14px; letter-spacing:1px; transition:background .5s;">SIN RECORRIDO ACTIVO</div>
       <div class="content">
-        <!-- 🚦 SEMÁFORO DE RUTA -->
-        <div data-semaforo style="margin-bottom:12px;">
-          <div style="display:flex;align-items:center;gap:10px;background:#22c55e;color:#fff;border-radius:12px;padding:10px 14px;font-weight:700;font-size:13px;">
-            <span style="font-size:22px">🟢</span>
-            <div><div>SEGURO</div><div style="font-weight:400;font-size:11px;opacity:.85">Esperando GPS…</div></div>
+        <!-- 🚦 SEMÁFORO INTELIGENTE HORIZONTAL COMPACTO -->
+        <div class="vs-semaforo-compact" id="vs-semaforo-student" data-state="gris" data-semaforo>
+          <div style="flex:1; min-width:0;">
+            <div style="font-weight:700; font-size:13px; color:var(--text);" data-sem-title>BUSCANDO SEÑAL GPS</div>
+            <div style="font-size:11px; color:var(--text-muted);" data-sem-reason>Esperando lectura con precisión suficiente…</div>
+            <div class="vs-sem-meta">
+              <span>Desvío: <b data-sem-dev>—</b></span>
+              <span>Precisión: <b data-sem-acc>—</b></span>
+              <span>Act: <b data-sem-time>—</b></span>
+            </div>
           </div>
-        </div>
-        <!-- Semáforo visual 3 luces -->
-        <div style="display:flex;justify-content:center;gap:0;margin-bottom:12px;">
-          <div style="background:#1a1a2e;border-radius:16px;padding:12px 20px;display:flex;flex-direction:column;align-items:center;gap:10px;box-shadow:0 4px 16px rgba(0,0,0,.2);">
-            <div style="font-size:10px;color:#9e9e9e;font-weight:700;letter-spacing:1px;">RUTA</div>
-            <div class="vs-semaforo-light rojo-light"    id="vs-sl-rojo"    style="width:34px;height:34px;border-radius:50%;background:#ef4444;opacity:.2;transition:opacity .4s,box-shadow .4s;"></div>
-            <div class="vs-semaforo-light amarillo-light" id="vs-sl-amarillo" style="width:34px;height:34px;border-radius:50%;background:#f59e0b;opacity:.2;transition:opacity .4s,box-shadow .4s;"></div>
-            <div class="vs-semaforo-light verde-light"   id="vs-sl-verde"   style="width:34px;height:34px;border-radius:50%;background:#22c55e;opacity:.8;box-shadow:0 0 12px 3px #22c55e88;transition:opacity .4s,box-shadow .4s;"></div>
+          <div class="vs-sem-lights" aria-label="Semáforo de seguridad">
+            <span class="vs-sem-dot rojo" id="vs-sl-rojo" title="Emergencia / Alerta"></span>
+            <span class="vs-sem-dot amarillo" id="vs-sl-amarillo" title="Advertencia"></span>
+            <span class="vs-sem-dot verde" id="vs-sl-verde" title="Normal / En ruta"></span>
+            <span class="vs-sem-dot gris is-on" id="vs-sl-gris" title="Desconocido / Sin señal"></span>
           </div>
         </div>
 
-        <div class="vs-map"></div>
-        <div style="background:var(--surface); border-radius:12px; padding:16px; margin-bottom:16px; box-shadow:0 2px 8px rgba(0,0,0,0.05); border:1px solid var(--border); margin-top:-40px; position:relative; z-index:1000;">
+        <!-- 🗺 MAPA LEAFLET OSM — Recorrido Activo -->
+        <div style="position:relative; margin-bottom:0;">
+          <div id="recorrido-map"></div>
+          <!-- Badge GPS encima del mapa (top-left) -->
+          <div id="vs-gps-badge" style="
+            position:absolute; top:10px; left:10px; z-index:800;
+            background:rgba(30,30,30,.75); color:#fff;
+            font-size:11px; font-weight:700; padding:4px 9px;
+            border-radius:999px; pointer-events:none;
+            transition:background .3s;">📡 GPS: buscando…</div>
+          <!-- Botón Centrar ubicación (top-right) -->
+          <button id="vs-center-btn" onclick="vsCenterMap()" style="
+            position:absolute; top:10px; right:10px; z-index:800;
+            background:rgba(255,255,255,.92); border:none; border-radius:50%;
+            width:36px; height:36px; font-size:18px; cursor:pointer;
+            box-shadow:0 2px 8px rgba(0,0,0,.25);
+            display:flex; align-items:center; justify-content:center;"
+            title="Centrar ubicación">📍</button>
+          <!-- SOS siempre visible sobre el mapa -->
+          <button id="recorrido-sos-btn" onclick="vsRecorridoSOS()" style="
+            position:absolute; bottom:12px; right:12px; z-index:800;
+            background:#ef4444; color:#fff; border:none; border-radius:50%;
+            width:52px; height:52px; font-size:22px; cursor:pointer;
+            box-shadow:0 4px 16px rgba(239,68,68,.55); font-weight:900;
+            display:flex; align-items:center; justify-content:center;
+            animation: sosPulse 2s infinite;">🆘</button>
+        </div>
+        <style>
+          @keyframes sosPulse { 0%,100%{box-shadow:0 4px 16px rgba(239,68,68,.55);} 50%{box-shadow:0 4px 24px 6px rgba(239,68,68,.8);} }
+        </style>
+
+        <div style="background:var(--surface); border-radius:12px; padding:16px; margin-bottom:16px; box-shadow:0 2px 8px rgba(0,0,0,0.05); border:1px solid var(--border); margin-top:0; position:relative; z-index:1000;">
           <div style="display:flex; justify-content:space-between; margin-bottom:12px;">
             <div style="flex:1; padding-right:8px;"><div style="font-size:11px; color:var(--text-muted);">Destino</div><div style="font-size:13px; font-weight:700;" data-gps-destination>Cargando…</div></div>
             <div style="text-align:right;"><div style="font-size:11px; color:var(--text-muted);">Distancia</div><div style="font-size:13px; font-weight:700;" data-gps-dest-distance>—</div></div>
@@ -349,6 +454,11 @@
             <div><div style="font-size:11px; color:var(--text-muted);">Geocerca de Seguridad</div><div style="font-size:13px; font-weight:700; color:var(--success);" data-gps-geofence>Buscando…</div></div>
              <button id="gps-ajustar-recorrido" class="btn btn-outline btn-sm" style="width:auto; padding:6px 12px; font-size:11px; margin-left: 10px;">Ajustar</button>
           </div>
+          <!-- Fila extra: precisión GPS y desviación de ruta -->
+          <div style="display:flex; justify-content:space-between; margin-top:10px; padding-top:10px; border-top:1px solid var(--border);">
+            <div><div style="font-size:11px; color:var(--text-muted);">Precisión GPS</div><div style="font-size:13px; font-weight:700;" data-gps-accuracy>—</div></div>
+            <div style="text-align:right;"><div style="font-size:11px; color:var(--text-muted);">Desviación de ruta</div><div style="font-size:13px; font-weight:700; color:var(--warning);" data-gps-route-deviation>—</div></div>
+          </div>
         </div>
         
         <div class="route-info">
@@ -357,8 +467,7 @@
         </div>
         
         <div style="display:flex; gap:10px; margin-bottom:16px; margin-top:16px;">
-          <button class="btn btn-danger" style="flex:1; padding:12px;">🚨 EMERGENCIA</button>
-          <button class="btn btn-primary" style="flex:1; padding:12px;">■ FINALIZAR</button>
+          <button class="btn btn-primary" style="flex:1; padding:12px;" id="recorrido-finalizar-btn" onclick="vsEndJourney()">■ FINALIZAR RECORRIDO</button>
         </div>
       </div>
       <div class="bottom-nav">
@@ -384,10 +493,11 @@
       <div class="modal-overlay">
         <div class="modal-box">
           <div class="status-circle amber" style="margin:0 auto 12px;">⚠</div>
-          <h3 style="font-size:18px; font-weight:700; margin-bottom:8px;">Recorrido inusual</h3>
-          <p class="body-sm" style="margin-bottom:20px;">Tu recorrido está tomando más tiempo de lo habitual. ¿Todo está bien?</p>
-          <button class="btn btn-outline" style="margin-bottom:10px;">🟢 Sí, estoy bien</button>
-          <button class="btn btn-danger">🔴 Necesito ayuda</button>
+          <h3 style="font-size:17px; font-weight:700; margin-bottom:8px;">Detectamos un cambio inusual en tu recorrido. ¿Estás bien?</h3>
+          <p class="body-sm" style="margin-bottom:18px;">Si no respondes en el tiempo configurado, notificaremos a tu apoderado.</p>
+          <button class="btn btn-outline" style="margin-bottom:8px;" onclick="window.ViaSeguraTracking && ViaSeguraTracking.respondAnomaly('ok')">Estoy bien</button>
+          <button class="btn btn-danger" style="margin-bottom:8px;" onclick="window.ViaSeguraTracking && ViaSeguraTracking.respondAnomaly('help')">Necesito ayuda</button>
+          <button class="btn btn-primary" onclick="window.ViaSeguraTracking && ViaSeguraTracking.respondAnomaly('contact')">Contactar a mi apoderado</button>
         </div>
       </div>
     </div>
@@ -760,36 +870,54 @@
         <span class="topbar-icon" style="opacity:0;">.</span>
       </div>
       <div class="content" style="padding-top:16px;">
-        <div class="input-group">
-          <label class="input-label" for="incidencia-school">Colegio</label>
-          <select id="incidencia-school" class="input select"></select>
-        </div>
-        <div class="input-group">
-          <label class="input-label">Tipo de incidencia</label>
-          <select id="incidencia-tipo" class="input select">
-            <option>Cruce peligroso</option>
-            <option>Vehículo a alta velocidad</option>
-            <option>Mala iluminación</option>
-            <option>Personas sospechosas</option>
-            <option>Otro</option>
-          </select>
-        </div>
-        <div class="input-group">
-          <label class="input-label">Descripción (opcional)</label>
-          <textarea id="incidencia-desc" class="input" rows="3" style="resize:none;" placeholder="Describe brevemente lo ocurrido..."></textarea>
-        </div>
-        <div class="card" style="background:var(--success-bg); border:1px solid var(--success);">
+
+        <!-- GPS detectado -->
+        <div class="card" style="background:var(--success-bg); border:1px solid var(--success); margin-bottom:16px;">
           <div class="card-row">
-            <div class="card-icon green"></div>
+            <div class="card-icon green">📍</div>
             <div>
-              <div class="body" style="font-weight:600;">Ubicación detectada</div>
-              <div class="body-sm" data-incidencia-address>—</div>
+              <div class="body" style="font-weight:600;">Ubicación detectada automáticamente</div>
+              <div class="body-sm" id="incidencia-ubicacion-txt">Obteniendo coordenadas GPS…</div>
             </div>
           </div>
         </div>
-        <button class="btn btn-outline btn-sm" style="width:100%; margin-bottom:16px;" data-capture="incidencia-preview" type="button">📷 Agregar foto</button>
-        <div id="incidencia-preview" class="photo-preview"></div>
-        <button class="btn btn-primary" id="incidencia-enviar">ENVIAR REPORTE</button>
+
+        <!-- 4 botones de un toque -->
+        <div style="font-size:12px; color:var(--text-muted); font-weight:600; letter-spacing:.5px; margin-bottom:10px;">TOCA PARA REPORTAR</div>
+        <div class="quick-report-grid">
+          <button class="quick-report-btn qr-peligro" data-tipo="Cruce peligroso" onclick="vsQuickReport(this)">
+            <span class="qr-icon">🚦</span>
+            <span>Cruce<br>peligroso</span>
+          </button>
+          <button class="quick-report-btn qr-veloz" data-tipo="Vehículo a alta velocidad" onclick="vsQuickReport(this)">
+            <span class="qr-icon">🚗</span>
+            <span>Vehículo<br>veloz</span>
+          </button>
+          <button class="quick-report-btn qr-sospecho" data-tipo="Persona sospechosa" onclick="vsQuickReport(this)">
+            <span class="qr-icon">👤</span>
+            <span>Persona<br>sospechosa</span>
+          </button>
+          <button class="quick-report-btn qr-aglo" data-tipo="Aglomeración" onclick="vsQuickReport(this)">
+            <span class="qr-icon">👥</span>
+            <span>Aglo-<br>meración</span>
+          </button>
+        </div>
+
+        <!-- Confirmación animada -->
+        <div id="report-confirm">
+          ✅ Reporte enviado con tu ubicación GPS
+        </div>
+
+        <!-- Formulario extendido opcional (oculto por defecto) -->
+        <details style="margin-top:8px;">
+          <summary style="font-size:12px; color:var(--text-muted); cursor:pointer; padding:8px 0;">+ Agregar descripción opcional</summary>
+          <div style="margin-top:10px;">
+            <textarea id="incidencia-desc" class="input" rows="3" style="resize:none;" placeholder="Describe brevemente lo ocurrido..."></textarea>
+            <button class="btn btn-outline btn-sm" style="width:100%; margin-top:8px;" data-capture="incidencia-preview" type="button">📷 Agregar foto</button>
+            <div id="incidencia-preview" class="photo-preview"></div>
+          </div>
+        </details>
+
       </div>
     </div>
 
@@ -814,19 +942,39 @@
           </div>
           <span class="chip chip-green">🟢 En recorrido</span>
         </div>
-        <div class="vs-map"></div>
-        <div style="background:var(--surface); border-radius:12px; padding:16px; margin-bottom:16px; box-shadow:0 2px 8px rgba(0,0,0,0.05); border:1px solid var(--border); margin-top:-40px; position:relative; z-index:1000;">
-          <div style="display:flex; justify-content:space-between; margin-bottom:12px;">
-            <div style="flex:1; padding-right:8px;"><div style="font-size:11px; color:var(--text-muted);">Destino</div><div style="font-size:13px; font-weight:700;" data-gps-destination>Cargando…</div></div>
-            <div style="text-align:right;"><div style="font-size:11px; color:var(--text-muted);">Distancia</div><div style="font-size:13px; font-weight:700;" data-gps-dest-distance>—</div></div>
+        <!-- 🚦 SEMÁFORO INTELIGENTE REMOTO (APODERADO) -->
+        <div class="vs-semaforo-compact" id="vs-semaforo-padre" data-state="gris">
+          <div style="flex:1; min-width:0;">
+            <div style="font-weight:700; font-size:13px; color:var(--text);" id="padre-sem-title">ESPERANDO TELEMETRÍA</div>
+            <div style="font-size:11px; color:var(--text-muted);" id="padre-sem-reason">Recibiendo ubicación remota del estudiante…</div>
+            <div class="vs-sem-meta">
+              <span>Desvío: <b id="padre-sem-dev">—</b></span>
+              <span>ETA: <b id="padre-sem-eta">—</b></span>
+              <span>Precisión: <b id="padre-sem-acc">—</b></span>
+            </div>
           </div>
-          <div style="display:flex; justify-content:space-between; margin-bottom:12px; padding-bottom:12px; border-bottom:1px solid var(--border);">
-            <div><div style="font-size:11px; color:var(--text-muted);">Coordenadas GPS</div><div style="font-size:13px; font-weight:700;" data-gps-coords>Buscando señal…</div></div>
-            <div style="text-align:right;"><div style="font-size:11px; color:var(--text-muted);">Actualizado</div><div style="font-size:13px; font-weight:700;" data-gps-updated>—</div></div>
+          <div class="vs-sem-lights">
+            <span class="vs-sem-dot rojo" id="padre-sl-rojo"></span>
+            <span class="vs-sem-dot amarillo" id="padre-sl-amarillo"></span>
+            <span class="vs-sem-dot verde" id="padre-sl-verde"></span>
+            <span class="vs-sem-dot gris is-on" id="padre-sl-gris"></span>
           </div>
-          <div style="display:flex; justify-content:space-between; align-items:center;">
-            <div><div style="font-size:11px; color:var(--text-muted);">Geocerca de Seguridad</div><div style="font-size:13px; font-weight:700; color:var(--success);" data-gps-geofence>Buscando…</div></div>
-             <button id="gps-ajustar-padre" class="btn btn-outline btn-sm" style="width:auto; padding:6px 12px; font-size:11px; margin-left: 10px;">Ajustar</button>
+        </div>
+        <div id="padre-stale-warning" style="display:none; background:var(--warning-bg); color:var(--warning); border:1px solid var(--warning); border-radius:8px; padding:8px 12px; font-size:12px; font-weight:600; margin-bottom:10px;">
+          ⚠ Ubicación desactualizada — esperando nueva lectura del estudiante
+        </div>
+        <div id="padre-map"></div>
+        <div style="background:var(--surface); border-radius:12px; padding:14px; margin-bottom:14px; box-shadow:var(--shadow); border:1px solid var(--border); position:relative; z-index:2;">
+          <div style="display:flex; justify-content:space-between; margin-bottom:10px;">
+            <div style="flex:1; padding-right:8px;"><div style="font-size:11px; color:var(--text-muted);">Destino</div><div style="font-size:13px; font-weight:700;" id="padre-gps-dest">—</div></div>
+            <div style="text-align:right;"><div style="font-size:11px; color:var(--text-muted);">Restante</div><div style="font-size:13px; font-weight:700;" id="padre-gps-rem">—</div></div>
+          </div>
+          <div style="display:flex; justify-content:space-between; padding-bottom:10px; border-bottom:1px solid var(--border);">
+            <div><div style="font-size:11px; color:var(--text-muted);">Ubicación remota</div><div style="font-size:13px; font-weight:700;" id="padre-gps-coords">Sin lectura aún</div></div>
+            <div style="text-align:right;"><div style="font-size:11px; color:var(--text-muted);">Última act. (Lima)</div><div style="font-size:13px; font-weight:700;" id="padre-gps-updated">—</div></div>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; padding-top:10px;">
+            <span style="font-size:11px; color:var(--text-muted);">Fuente: Telemetría remota del estudiante (no usa GPS del apoderado)</span>
           </div>
         </div>
         <div class="route-info">
@@ -926,7 +1074,8 @@
       <div class="content">
         <h2 class="greeting" style="font-size:22px;" data-panel-title>Panel institucional</h2>
         <p class="subtitle" style="margin-bottom:16px;">Monitoreo de seguridad escolar</p>
-        <a id="panel-web" href="web.html" style="display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none; background:var(--primary); color:#fff; font-weight:700; font-size:14px; padding:13px 16px; border-radius:12px; margin-bottom:16px; box-shadow:0 4px 12px rgba(37,99,235,.25);">🌐 Abrir página web del panel</a>
+        <a id="panel-web" href="web.html" style="display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none; background:var(--primary); color:#fff; font-weight:700; font-size:14px; padding:13px 16px; border-radius:12px; margin-bottom:10px; box-shadow:0 4px 12px rgba(37,99,235,.25);">🌐 Abrir página web del panel</a>
+        <a id="panel-web-cam" href="web.html#directo" style="display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none; background:linear-gradient(135deg,#16a34a,#059669); color:#fff; font-weight:700; font-size:14px; padding:13px 16px; border-radius:12px; margin-bottom:16px; box-shadow:0 4px 12px rgba(22,163,74,.25);">🎥 Escáner IA en Directo (Semáforo 🟢 🟡 🔴)</a>
         <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:16px;" data-list="stats"></div>
         <div class="section-title">Cámaras</div>
         <div data-list="cameras"></div>
@@ -1081,6 +1230,8 @@ document.addEventListener('DOMContentLoaded', function () {
 <script src="js/safe-points-data.js"></script>
 <script src="js/poi-photos-data.js"></script>
 <script src="js/mqtt.min.js"></script>
+<script src="js/viasegura-tracking.js"></script>
+<script src="js/viasegura-mqtt.js"></script>
 <script src="js/app.js"></script>
 <script>function updateStatusBarTime(){var els=document.querySelectorAll(".status-bar-time");var now=new Date();var str=now.toLocaleTimeString("es-PE",{hour:"2-digit",minute:"2-digit",hour12:true});for(var i=0;i<els.length;i++){els[i].textContent=str;}}document.addEventListener("DOMContentLoaded",function(){updateStatusBarTime();setInterval(updateStatusBarTime,1000);});</script><script>
 /* ===== Envío de incidencias: celular → servidor → panel web ===== */
@@ -1166,6 +1317,747 @@ document.addEventListener('DOMContentLoaded', function () {
       });
     }
   });
+})();
+</script>
+
+<!-- ============================================================
+     VíaSegura · Mejora 1: Mapa Leaflet OSM en Recorrido Activo
+     ============================================================ -->
+<script>
+(function() {
+  'use strict';
+
+  /* ── Variables del mapa ── */
+  var recorridoMap   = null;   // instancia Leaflet
+  var studentMarker  = null;   // marcador del estudiante
+  var schoolCircle   = null;   // geocerca destino
+  var plannedLine    = null;   // ruta peatonal planificada (fija)
+  var corridorLine   = null;   // corredor de seguridad alrededor de la ruta
+  var routePolyline  = null;   // trayectoria recorrida (máx 50 puntos)
+  var routeCoords    = [];     // historial de coordenadas
+  var plannedCoords  = [];     // coordenadas fijas de la ruta planificada
+  var watchId        = null;   // navigator.geolocation.watchPosition id
+  var mapInited      = false;
+  var lastLatLng     = null;
+  var lastGpsTs      = 0;
+
+  /* Coordenadas por defecto: Arequipa, Perú (Cercado → I.E. Tecsup/Colegio) */
+  var ORIGIN_LAT = -16.4135, ORIGIN_LNG = -71.5420;
+  var DEFAULT_LAT = -16.4090, DEFAULT_LNG = -71.5375;
+
+  /* Ruta peatonal de respaldo (no se reconstruye al moverse el estudiante) */
+  var FALLBACK_ROUTE = [
+    [-16.4135, -71.5420],
+    [-16.4122, -71.5408],
+    [-16.4109, -71.5396],
+    [-16.4098, -71.5384],
+    [-16.4090, -71.5375]
+  ];
+
+  /* ── Inicializar mapa cuando se muestra la pantalla recorrido ── */
+  function initRecorridoMap() {
+    if (mapInited) {
+      if (recorridoMap) { try { recorridoMap.invalidateSize(); } catch(e){} }
+      return;
+    }
+    var el = document.getElementById('recorrido-map');
+    if (!el || typeof L === 'undefined') return;
+
+    mapInited = true;
+
+    recorridoMap = L.map('recorrido-map', {
+      center: [DEFAULT_LAT, DEFAULT_LNG],
+      zoom: 15,
+      zoomControl: false,
+      attributionControl: true
+    });
+    if (recorridoMap.attributionControl) {
+      recorridoMap.attributionControl.setPrefix(false);
+    }
+
+    // TileLayer con fallback offline (assets/tiles) → OSM online
+    var tileOffline = 'assets/tiles/{z}/{x}/{y}.png';
+    var tileOnline  = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+    var offlineLayer = L.tileLayer(tileOffline, {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    });
+    offlineLayer.on('tileerror', function() {
+      if (!recorridoMap._onlineFallback && navigator.onLine !== false) {
+        recorridoMap._onlineFallback = true;
+        L.tileLayer(tileOnline, {
+          maxZoom: 19,
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+        }).addTo(recorridoMap);
+      }
+    });
+    offlineLayer.addTo(recorridoMap);
+
+    // Ícono marcador estudiante (azul marino institucional)
+    var studentIcon = L.divIcon({
+      className: '',
+      html: '<div style="width:20px;height:20px;border-radius:50%;background:#0F2A4A;border:3px solid #fff;box-shadow:0 0 10px rgba(15,42,74,.75);"></div>',
+      iconSize: [20, 20],
+      iconAnchor: [10, 10]
+    });
+    lastLatLng = [ORIGIN_LAT, ORIGIN_LNG];
+    studentMarker = L.marker(lastLatLng, { icon: studentIcon, zIndexOffset: 1000 })
+      .addTo(recorridoMap)
+      .bindPopup('<b>Estudiante</b><br>Esperando GPS…');
+
+    // Geocerca escolar
+    var schoolLat = parseFloat(localStorage.getItem('vs_school_lat') || DEFAULT_LAT);
+    var schoolLng = parseFloat(localStorage.getItem('vs_school_lng') || DEFAULT_LNG);
+    schoolCircle = L.circle([schoolLat, schoolLng], {
+      radius: 200, color: '#22c55e', fillColor: '#22c55e', fillOpacity: .10, weight: 2
+    }).addTo(recorridoMap);
+
+    // Ícono colegio
+    var schoolIcon = L.divIcon({
+      className: '',
+      html: '<div style="font-size:22px;line-height:1;">🏫</div>',
+      iconSize: [28, 28], iconAnchor: [14, 14]
+    });
+    L.marker([schoolLat, schoolLng], { icon: schoolIcon }).addTo(recorridoMap)
+      .bindPopup('<b>Institución Educativa</b><br>Destino');
+
+    // Corredor de seguridad + ruta planificada fija (OSRM perfil peatonal, una sola vez)
+    corridorLine = L.polyline([], { color: '#3b82f6', weight: 18, opacity: .16, lineCap: 'round' }).addTo(recorridoMap);
+    plannedLine  = L.polyline([], { color: '#0F2A4A', weight: 4, dashArray: '8,6', opacity: .85 }).addTo(recorridoMap);
+    loadFixedPedestrianRoute(ORIGIN_LAT, ORIGIN_LNG, schoolLat, schoolLng);
+
+    // Trayectoria recorrida (verde semitransparente, máx 50 puntos)
+    routePolyline = L.polyline([], { color: '#22c55e', weight: 4, opacity: .8 }).addTo(recorridoMap);
+
+    // Cargar puntos seguros cercanos
+    loadSafePointsOnMap(schoolLat, schoolLng);
+
+    // Iniciar GPS y monitor de pérdida de señal
+    startGPSTracking();
+    setInterval(checkGpsStale, 5000);
+  }
+
+  /* ── Cargar ruta peatonal fija vía OSRM (solo 1 vez, nunca se reconstruye) ── */
+  function loadFixedPedestrianRoute(oLat, oLng, dLat, dLng) {
+    if (plannedCoords.length > 0) return;
+    if (navigator.onLine === false) {
+      applyPlannedRoute(FALLBACK_ROUTE);
+      return;
+    }
+    var url = 'https://router.project-osrm.org/route/v1/foot/' +
+      oLng + ',' + oLat + ';' + dLng + ',' + dLat + '?overview=full&geometries=geojson';
+    fetch(url)
+      .then(function(r) { return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function(data) {
+        if (data && data.routes && data.routes[0] && data.routes[0].geometry && data.routes[0].geometry.coordinates) {
+          var pts = data.routes[0].geometry.coordinates.map(function(c) { return [c[1], c[0]]; });
+          applyPlannedRoute(pts.length ? pts : FALLBACK_ROUTE);
+        } else {
+          applyPlannedRoute(FALLBACK_ROUTE);
+        }
+      })
+      .catch(function() {
+        applyPlannedRoute(FALLBACK_ROUTE);
+      });
+  }
+
+  function applyPlannedRoute(pts) {
+    plannedCoords = pts.slice();
+    if (plannedLine) plannedLine.setLatLngs(plannedCoords);
+    if (corridorLine) corridorLine.setLatLngs(plannedCoords);
+    if (recorridoMap && plannedCoords.length > 1) {
+      try { recorridoMap.fitBounds(L.latLngBounds(plannedCoords), { padding: [24, 24] }); } catch(e){}
+    }
+  }
+
+  /* ── Botón Centrar ubicación ── */
+  window.vsCenterMap = function() {
+    if (!recorridoMap || !lastLatLng) return;
+    recorridoMap.setView(lastLatLng, 16, { animate: true });
+    if (studentMarker) studentMarker.openPopup();
+  };
+
+  /* ── Cargar puntos seguros en el mapa ── */
+  function loadSafePointsOnMap(lat, lng) {
+    var icons = { comisaria:'🚔', farmacia:'💊', salud:'🏥', otro:'📍' };
+    var defaults = [
+      { nombre: 'Comisaría Sectorial Arequipa', tipo: 'comisaria', lat: lat + 0.0022, lng: lng - 0.0018, direccion: 'Zona Segura · Policía' },
+      { nombre: 'Farmacia Turno 24h', tipo: 'farmacia', lat: lat - 0.0016, lng: lng + 0.0019, direccion: 'Punto Seguro · Farmacia' },
+      { nombre: 'Centro de Salud', tipo: 'salud', lat: lat + 0.0011, lng: lng + 0.0025, direccion: 'Atención Médica' }
+    ];
+    var list = (typeof window.SAFE_POINTS !== 'undefined' && window.SAFE_POINTS.length)
+      ? window.SAFE_POINTS.slice(0, 200)
+      : defaults;
+    var maxDist = 1800; // metros
+    list.forEach(function(pt) {
+      if (!pt.lat || !pt.lng) return;
+      var d = haversine(lat, lng, pt.lat, pt.lng);
+      if (d > maxDist) return;
+      var tipo = (pt.tipo||'otro').toLowerCase();
+      var ic = icons[tipo] || '📍';
+      var icon = L.divIcon({
+        className:'', iconSize:[22,22], iconAnchor:[11,11],
+        html:'<div style="font-size:18px;line-height:1;">'+ic+'</div>'
+      });
+      L.marker([pt.lat, pt.lng], { icon: icon }).addTo(recorridoMap)
+        .bindPopup('<b>'+(pt.nombre||'Punto seguro')+'</b><br>'+(pt.direccion||''));
+    });
+  }
+
+  /* ── Distancia Haversine en metros ── */
+  function haversine(la1,lo1,la2,lo2){
+    var R=6371000, r=Math.PI/180;
+    var dLa=(la2-la1)*r, dLo=(lo2-lo1)*r;
+    var a=Math.sin(dLa/2)*Math.sin(dLa/2)+Math.cos(la1*r)*Math.cos(la2*r)*Math.sin(dLo/2)*Math.sin(dLo/2);
+    return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+  }
+
+  /* ── Distancia mínima del punto a la polilínea planificada (metros) ── */
+  function distanceToRoute(lat, lng) {
+    if (!plannedCoords.length) return 0;
+    var minD = Infinity;
+    for (var i = 0; i < plannedCoords.length; i++) {
+      var d = haversine(lat, lng, plannedCoords[i][0], plannedCoords[i][1]);
+      if (d < minD) minD = d;
+    }
+    return Math.round(minD);
+  }
+
+  /* ── Monitor de pérdida de GPS (>15s sin lectura) ── */
+  function checkGpsStale() {
+    var badge = document.getElementById('vs-gps-badge');
+    if (!badge) return;
+    if (navigator.onLine === false) {
+      badge.textContent = '📡 Sin red · Tiles offline';
+      badge.style.background = 'rgba(217,119,6,.85)';
+      return;
+    }
+    if (lastGpsTs && (Date.now() - lastGpsTs) > 15000) {
+      badge.textContent = '📡 GPS perdido';
+      badge.style.background = 'rgba(100,116,139,.88)';
+    }
+  }
+
+  /* ── GPS watchPosition ── */
+  function startGPSTracking() {
+    if (!navigator.geolocation) return;
+    if (watchId !== null) return;
+    watchId = navigator.geolocation.watchPosition(function(pos) {
+      var lat = pos.coords.latitude, lng = pos.coords.longitude;
+      var acc = pos.coords.accuracy ? Math.round(pos.coords.accuracy) : null;
+      var spd = (pos.coords.speed !== null && !isNaN(pos.coords.speed)) ? (pos.coords.speed * 3.6).toFixed(1) : '0.0';
+      lastGpsTs = Date.now();
+      updateStudentPosition(lat, lng, acc, spd);
+      if (window.ViaSeguraTracking) {
+        ViaSeguraTracking.processPosition(lat, lng, pos.coords.accuracy, pos.coords.speed);
+      }
+    }, function(err) {
+      console.warn('[VíaSegura][GPS] Error:', err.message);
+      var badge = document.getElementById('vs-gps-badge');
+      if (badge) {
+        badge.textContent = '📡 GPS sin señal';
+        badge.style.background = 'rgba(100,116,139,.88)';
+      }
+    }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
+  }
+
+  /* ── Actualizar marcador, trayectoria, corredor y semáforo ── */
+  function updateStudentPosition(lat, lng, acc, spdKmh) {
+    if (!recorridoMap || !studentMarker) return;
+    lastLatLng = [lat, lng];
+    studentMarker.setLatLng(lastLatLng);
+
+    var devM = distanceToRoute(lat, lng);
+    studentMarker.setPopupContent(
+      '<b>Estudiante</b><br>' +
+      'Coords: ' + lat.toFixed(5) + ', ' + lng.toFixed(5) + '<br>' +
+      'Precisión: ' + (acc !== null ? '±' + acc + ' m' : '—') + '<br>' +
+      'Velocidad: ' + (spdKmh || '0.0') + ' km/h<br>' +
+      'Desviación: ' + devM + ' m'
+    );
+
+    routeCoords.push(lastLatLng);
+    if (routeCoords.length > 50) routeCoords.shift();
+    routePolyline.setLatLngs(routeCoords);
+    recorridoMap.panTo(lastLatLng, { animate: true, duration: 0.5 });
+
+    // Actualizar badge GPS
+    var badge = document.getElementById('vs-gps-badge');
+    if (badge) {
+      badge.textContent = acc !== null ? ('📡 GPS: ±' + acc + 'm') : '📡 GPS activo';
+      badge.style.background = (acc !== null && acc > 65) ? 'rgba(100,116,139,.88)' : 'rgba(22,163,74,.88)';
+    }
+    // Actualizar precision GPS en tarjeta de info
+    var accEl = document.querySelector('[data-gps-accuracy]');
+    if (accEl) accEl.textContent = acc !== null ? ('+/-' + acc + ' m') : '—';
+
+    // Cambiar color del corredor de seguridad si sale de 100m
+    if (corridorLine) {
+      var outOfCorridor = devM > 100;
+      corridorLine.setStyle({ color: outOfCorridor ? '#ef4444' : '#3b82f6', opacity: outOfCorridor ? .25 : .16 });
+    }
+
+    // Guardar última posición
+    try { localStorage.setItem('vs_student_pos', JSON.stringify({ lat: lat, lng: lng, acc: acc, devM: devM, ts: Date.now() })); } catch(e){}
+
+    // Calcular distancia al colegio y actualizar UI
+    if (schoolCircle) {
+      var c = schoolCircle.getLatLng();
+      var dist = Math.round(haversine(lat, lng, c.lat, c.lng));
+      updateSemaforoByDistance(dist, schoolCircle.getRadius());
+      document.querySelectorAll('[data-gps-dest-distance]').forEach(function(dEl){
+        dEl.textContent = dist >= 1000 ? (dist/1000).toFixed(2) + ' km' : dist + ' m';
+      });
+    }
+    var devEl = document.querySelector('[data-gps-route-deviation]');
+    if (devEl) devEl.textContent = devM + ' m';
+    var geoEl = document.querySelector('[data-gps-geofence]');
+    if (geoEl) {
+      geoEl.textContent = devM <= 100 ? 'Dentro del corredor' : 'Fuera del corredor (' + devM + ' m)';
+      geoEl.style.color = devM <= 100 ? 'var(--success)' : 'var(--danger)';
+    }
+    var el = document.querySelector('[data-gps-coords]');
+    if (el) el.textContent = lat.toFixed(5) + ', ' + lng.toFixed(5);
+    var elUpd = document.querySelector('[data-gps-updated]');
+    if (elUpd) elUpd.textContent = new Date().toLocaleTimeString('es-PE');
+  }
+
+  /* ── Semáforo por distancia a geocerca (solo fallback si ViaSeguraTracking no existe) ── */
+  function updateSemaforoByDistance(dist, radius) {
+    if (window.ViaSeguraTracking) {
+      // ViaSeguraTracking + renderTrackingUI gestionan el semáforo y el header como fuente única de verdad
+      return;
+    }
+    var estado; // 'verde' | 'amarillo' | 'rojo'
+    if (dist <= radius) { estado = 'verde'; }
+    else if (dist <= radius * 2.5) { estado = 'amarillo'; }
+    else { estado = 'rojo'; }
+
+    // Actualizar luces semáforo
+    var slVerde    = document.getElementById('vs-sl-verde');
+    var slAmarillo = document.getElementById('vs-sl-amarillo');
+    var slRojo     = document.getElementById('vs-sl-rojo');
+    if (slVerde && slAmarillo && slRojo) {
+      slVerde.style.opacity    = estado === 'verde'    ? '1' : '.15';
+      slAmarillo.style.opacity = estado === 'amarillo' ? '1' : '.15';
+      slRojo.style.opacity     = estado === 'rojo'     ? '1' : '.15';
+      slVerde.style.boxShadow    = estado === 'verde'    ? '0 0 14px 4px #22c55e88' : 'none';
+      slAmarillo.style.boxShadow = estado === 'amarillo' ? '0 0 14px 4px #f59e0b88' : 'none';
+      slRojo.style.boxShadow     = estado === 'rojo'     ? '0 0 14px 4px #ef444488' : 'none';
+    }
+
+    // Actualizar header y semáforo banner
+    var msgs = {
+      verde:    { txt: '🟢 🟢 SEGURO · EN RUTA',         bg: '#22c55e', desc: 'Dentro de geocerca' },
+      amarillo: { txt: '🟡 🟡 PRECAUCIÓN · DESVIADO',    bg: '#f59e0b', desc: 'Ligeramente fuera de ruta' },
+      rojo:     { txt: '🔴 🔴 PELIGRO · FUERA DE RUTA',  bg: '#ef4444', desc: 'Lejos de la ruta segura' }
+    };
+    var m = msgs[estado];
+    var hdr = document.getElementById('recorrido-header');
+    if (hdr) { hdr.style.background = m.bg; hdr.textContent = m.txt; }
+    var banners = document.querySelectorAll('[data-semaforo] > div');
+    banners.forEach(function(b){
+      b.style.background = m.bg;
+      var spans = b.querySelectorAll('div');
+      if (spans[0]) spans[0].textContent = m.txt;
+      if (spans[1]) spans[1].textContent = m.desc;
+    });
+    // Guardar en localStorage para el panel web
+    try { localStorage.setItem('vs_route_status', estado); } catch(e){}
+    // BroadcastChannel → panel web
+    try {
+      if (window.BroadcastChannel) {
+        var bc = new BroadcastChannel('viasegura-realtime');
+        bc.postMessage({ type: 'route_status', status: estado, dist: dist });
+        bc.close();
+      }
+    } catch(e){}
+  }
+
+  /* ── SOS ── */
+  window.vsRecorridoSOS = function() {
+    if (window.ViaSeguraTracking) {
+      ViaSeguraTracking.triggerSOS('Botón SOS App');
+    }
+    var pos = JSON.parse(localStorage.getItem('vs_student_pos') || '{}');
+    var data = { type: 'sos', lat: pos.lat, lng: pos.lng, ts: Date.now() };
+    try { if (window.BroadcastChannel) { var bc = new BroadcastChannel('viasegura-realtime'); bc.postMessage(data); bc.close(); } } catch(e){}
+    // Ir a pantalla emergencia
+    var em = document.getElementById('emergencia');
+    if (em) em.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  /* ── Observer: activar mapa al hacerse visible la pantalla ── */
+  function watchRecorridoVisibility() {
+    var el = document.getElementById('recorrido-map');
+    if (!el) return;
+    // IntersectionObserver: inicia mapa cuando entra en viewport
+    if (window.IntersectionObserver) {
+      new IntersectionObserver(function(entries) {
+        if (entries[0].isIntersecting) {
+          setTimeout(function() { initRecorridoMap(); }, 100);
+        }
+      }, { threshold: 0.1 }).observe(el);
+    } else {
+      // Fallback: iniciar en DOMContentLoaded + 500ms
+      setTimeout(initRecorridoMap, 500);
+    }
+  }
+
+  /* ── Init ── */
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', watchRecorridoVisibility);
+  } else {
+    watchRecorridoVisibility();
+  }
+
+})();
+</script>
+
+<!-- ============================================================
+     VíaSegura · Mejora 4: Reportar Incidencia — Un Toque
+     ============================================================ -->
+<script>
+(function() {
+  'use strict';
+
+  /* Función global llamada por los botones onclick */
+  window.vsQuickReport = function(btn) {
+    var tipo = btn.dataset.tipo || 'Incidencia';
+
+    // Feedback visual inmediato
+    btn.style.opacity = '.6';
+    setTimeout(function() { btn.style.opacity = '1'; }, 300);
+
+    // Obtener GPS
+    var send = function(lat, lng, source) {
+      var data = {
+        type:         'incidencia',
+        categoria:    tipo,
+        lat:          lat,
+        lng:          lng,
+        geoSource:    source,
+        reportadoPor: 'Alumno (un toque)',
+        ts:           Date.now(),
+        colegio:      (localStorage.getItem('vs_colegio') || 'VíaSegura')
+      };
+      // Guardar localmente
+      try { localStorage.setItem('vs_incident', JSON.stringify(data)); } catch(e){}
+      // BroadcastChannel → panel web
+      try {
+        if (window.BroadcastChannel) {
+          var bc = new BroadcastChannel('viasegura-realtime');
+          bc.postMessage(data);
+          bc.close();
+        }
+      } catch(e){}
+      // Actualizar UI de ubicación
+      var uTxt = document.getElementById('incidencia-ubicacion-txt');
+      if (uTxt) uTxt.textContent = lat ? (lat.toFixed(5) + ', ' + lng.toFixed(5) + ' · ' + source) : 'Ubicación no disponible';
+      // Mostrar confirmación
+      var conf = document.getElementById('report-confirm');
+      if (conf) {
+        conf.style.display = 'block';
+        conf.textContent   = '✅ ' + tipo + ' reportado con éxito';
+        setTimeout(function() { conf.style.display = 'none'; }, 3500);
+      }
+      // Intentar enviar al servidor si hay función disponible
+      if (typeof window.enviarAlServidor === 'function') {
+        try { window.enviarAlServidor(data); } catch(e){}
+      }
+    };
+
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        function(pos) { send(pos.coords.latitude, pos.coords.longitude, 'GPS'); },
+        function() {
+          // Fallback: última posición conocida del tracker
+          var last = {};
+          try { last = JSON.parse(localStorage.getItem('vs_student_pos') || '{}'); } catch(e){}
+          send(last.lat || null, last.lng || null, 'última conocida');
+        },
+        { enableHighAccuracy: true, timeout: 5000, maximumAge: 15000 }
+      );
+    } else {
+      var last = {};
+      try { last = JSON.parse(localStorage.getItem('vs_student_pos') || '{}'); } catch(e){}
+      send(last.lat || null, last.lng || null, 'sin GPS');
+    }
+  };
+
+  /* Actualizar texto de ubicación al entrar a la pantalla incidencia */
+  function updateIncidenciaGPS() {
+    var uTxt = document.getElementById('incidencia-ubicacion-txt');
+    if (!uTxt) return;
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(function(pos) {
+        uTxt.textContent = pos.coords.latitude.toFixed(5) + ', ' + pos.coords.longitude.toFixed(5) + ' · GPS activo';
+      }, function() {
+        var last = {};
+        try { last = JSON.parse(localStorage.getItem('vs_student_pos') || '{}'); } catch(e){}
+        uTxt.textContent = last.lat ? (last.lat.toFixed(5) + ', ' + last.lng.toFixed(5) + ' · última conocida') : 'GPS no disponible';
+      }, { enableHighAccuracy: false, timeout: 3000, maximumAge: 30000 });
+    }
+  }
+
+  /* Observer para actualizar GPS al ver la pantalla */
+  var incEl = document.getElementById('incidencia');
+  if (incEl && window.IntersectionObserver) {
+    new IntersectionObserver(function(entries) {
+      if (entries[0].isIntersecting) updateIncidenciaGPS();
+    }, { threshold: 0.2 }).observe(incEl);
+  }
+
+})();
+</script>
+
+<!-- ============================================================
+     Modal Global de Anomalía (VíaSegura Smart Tracking 2.0)
+     ============================================================ -->
+<div id="vs-anomaly-modal" style="display:none; position:fixed; inset:0; z-index:99999; background:rgba(15,42,74,.68); align-items:center; justify-content:center; padding:20px;">
+  <div style="background:var(--surface); color:var(--text); border-radius:16px; padding:24px; max-width:340px; width:100%; box-shadow:0 12px 40px rgba(0,0,0,.35); text-align:center;">
+    <div style="width:56px; height:56px; border-radius:50%; background:var(--warning-bg); color:var(--warning); display:flex; align-items:center; justify-content:center; font-size:26px; margin:0 auto 12px;">⚠</div>
+    <h3 style="font-size:17px; font-weight:700; margin-bottom:8px;">Detectamos un cambio inusual en tu recorrido. ¿Estás bien?</h3>
+    <p id="vs-anomaly-reason" class="body-sm" style="margin-bottom:16px;">Verifica tu estado para evitar escalar la alerta.</p>
+    <button class="btn btn-outline" style="margin-bottom:8px;" onclick="ViaSeguraTracking.respondAnomaly('ok')">Estoy bien</button>
+    <button class="btn btn-danger" style="margin-bottom:8px;" onclick="ViaSeguraTracking.respondAnomaly('help')">Necesito ayuda</button>
+    <button class="btn btn-primary" onclick="ViaSeguraTracking.respondAnomaly('contact')">Contactar a mi apoderado</button>
+  </div>
+</div>
+
+<!-- ============================================================
+     VíaSegura 2.0 · Integración Smart Tracking, Home y Apoderado
+     ============================================================ -->
+<script>
+(function () {
+  'use strict';
+
+  var selectedDirection = 'ida';
+  var padreMap = null;
+  var padreMarker = null;
+  var padrePlannedLine = null;
+  var padreTrailLine = null;
+
+  /* ── Estado de conexión a internet ── */
+  function updateNetStatus() {
+    var online = navigator.onLine !== false;
+    document.querySelectorAll('[data-net-status]').forEach(function (el) {
+      el.textContent = online ? '● En línea' : '○ Sin conexión';
+      el.style.color = online ? '#86efac' : '#fca5a5';
+    });
+    document.querySelectorAll('[data-home-conn-chip]').forEach(function (el) {
+      el.textContent = online ? 'En línea' : 'Offline';
+      el.className = 'chip ' + (online ? 'chip-green' : 'chip-amber');
+    });
+  }
+  window.addEventListener('online', updateNetStatus);
+  window.addEventListener('offline', updateNetStatus);
+  updateNetStatus();
+
+  /* ── Selector Ida / Retorno en Home ── */
+  window.vsSelectDirection = function (dir, btn) {
+    selectedDirection = dir === 'retorno' ? 'retorno' : 'ida';
+    document.querySelectorAll('.vs-dir-tab').forEach(function (b) {
+      b.classList.toggle('active', b === btn);
+    });
+  };
+
+  /* ── Iniciar recorrido con ruta planificada fija ── */
+  window.vsStartSmartJourney = function () {
+    if (!window.ViaSeguraTracking) return;
+    var schoolName = (document.querySelector('[data-home-institution]') || {}).textContent || 'I.E. Tecsup Arequipa';
+    var studentName = ((document.querySelector('[data-home-name]') || {}).textContent || 'Estudiante').replace(/^Hola,\s*/i, '');
+    var snap = ViaSeguraTracking.startJourney({
+      direction: selectedDirection,
+      student: { id: 'EST-001', name: studentName, school: schoolName },
+      home: { lat: -16.4135, lng: -71.5420, label: 'Domicilio' },
+      school: {
+        lat: parseFloat(localStorage.getItem('vs_school_lat') || -16.4090),
+        lng: parseFloat(localStorage.getItem('vs_school_lng') || -71.5375),
+        label: schoolName
+      }
+    });
+    if (window.Store && Store.state) {
+      Store.state.journeyActive = true;
+      Store.state.tripStart = Date.now();
+    }
+    renderTrackingUI(snap);
+    var recEl = document.getElementById('recorrido');
+    if (recEl) recEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(function (pos) {
+        ViaSeguraTracking.processPosition(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy, pos.coords.speed);
+      }, function () {}, { enableHighAccuracy: true, timeout: 6000 });
+    }
+  };
+
+  /* ── Finalizar recorrido ── */
+  window.vsEndJourney = function () {
+    if (window.Store && Store.state) {
+      Store.state.journeyActive = false;
+      Store.state.tripStart = null;
+    }
+    if (window.ViaSeguraTracking) {
+      var snap = ViaSeguraTracking.stopJourney('Recorrido finalizado por el estudiante');
+      renderTrackingUI(snap);
+    }
+    var elapsedEl = document.querySelector('[data-gps-elapsed]');
+    if (elapsedEl) elapsedEl.textContent = '0 min';
+    var homeEl = document.getElementById('home');
+    if (homeEl) homeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  /* ── Renderizar Semáforo Compacto y Home según snapshot ── */
+  function renderTrackingUI(snap) {
+    if (!snap || !snap.semaforo) return;
+    var sem = snap.semaforo;
+    var color = sem.color || 'gris';
+
+    // 1. Semáforo compacto estudiante
+    var box = document.getElementById('vs-semaforo-student');
+    if (box) {
+      box.setAttribute('data-state', color);
+      var t = box.querySelector('[data-sem-title]');
+      var r = box.querySelector('[data-sem-reason]');
+      var d = box.querySelector('[data-sem-dev]');
+      var a = box.querySelector('[data-sem-acc]');
+      var tm = box.querySelector('[data-sem-time]');
+      if (t) t.textContent = sem.label || 'SIN DATOS';
+      if (r) r.textContent = sem.reason || '—';
+      if (d) d.textContent = sem.deviationM !== null ? sem.deviationM + ' m' : '—';
+      if (a) a.textContent = sem.accuracyM !== null ? '±' + sem.accuracyM + ' m' : '—';
+      if (tm) tm.textContent = sem.updatedAt || '—';
+
+      ['rojo', 'amarillo', 'verde', 'gris'].forEach(function (c) {
+        var dot = document.getElementById('vs-sl-' + c);
+        if (dot) dot.classList.toggle('is-on', c === color);
+      });
+    }
+
+    // 2. Header de recorrido
+    var hdr = document.getElementById('recorrido-header');
+    if (hdr) {
+      var bgMap = { verde: 'var(--success)', amarillo: 'var(--warning)', rojo: 'var(--danger)', gris: '#475569' };
+      hdr.style.background = bgMap[color] || '#475569';
+      hdr.textContent = snap.active ? ('RECORRIDO ACTIVO · ' + (snap.direction === 'retorno' ? 'RETORNO' : 'IDA')) : 'SIN RECORRIDO ACTIVO';
+    }
+
+    // 3. Home status card (sin afirmar seguridad falsa si no hay recorrido)
+    var homeState = document.querySelector('[data-home-journey-state]');
+    var homeDesc = document.querySelector('[data-home-journey-desc]');
+    if (homeState && homeDesc) {
+      if (!snap.active) {
+        homeState.textContent = 'Sin recorrido activo';
+        homeState.style.color = 'var(--text-muted)';
+        homeDesc.textContent = 'Inicia tu recorrido al salir para activar el seguimiento GPS y el semáforo de seguridad.';
+      } else {
+        homeState.textContent = sem.label;
+        homeState.style.color = color === 'verde' ? 'var(--success)' : color === 'amarillo' ? 'var(--warning)' : color === 'rojo' ? 'var(--danger)' : 'var(--text-muted)';
+        homeDesc.textContent = sem.reason;
+      }
+    }
+
+    // 4. Datos de recorrido
+    var distEl = document.querySelector('[data-gps-dest-distance]');
+    if (distEl && sem.remainingM !== null) distEl.textContent = sem.remainingM + ' m';
+    var elapsedEl = document.querySelector('[data-gps-elapsed]');
+    if (elapsedEl) elapsedEl.textContent = snap.elapsedMin + ' min';
+    var statusEl = document.querySelector('[data-gps-status]');
+    if (statusEl) statusEl.textContent = sem.etaMin ? ('ETA ' + sem.etaMin + ' min') : sem.label;
+  }
+
+  /* ── Mapa remoto y telemetría para Apoderado (#padre) ── */
+  function initPadreMap() {
+    if (padreMap) { try { padreMap.invalidateSize(); } catch (e) {} return; }
+    var el = document.getElementById('padre-map');
+    if (!el || typeof L === 'undefined') return;
+    padreMap = L.map(el, { center: [-16.4090, -71.5375], zoom: 14, zoomControl: false, attributionControl: false });
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(padreMap);
+    var icon = L.divIcon({
+      className: '',
+      html: '<div style="width:18px;height:18px;border-radius:50%;background:#1B4E9B;border:3px solid #fff;box-shadow:0 0 8px rgba(27,78,155,.7);"></div>',
+      iconSize: [18, 18], iconAnchor: [9, 9]
+    });
+    padreMarker = L.marker([-16.4090, -71.5375], { icon: icon }).addTo(padreMap).bindPopup('<b>Ubicación remota del estudiante</b>');
+    padrePlannedLine = L.polyline([], { color: '#22c55e', weight: 3, dashArray: '6,6', opacity: 0.8 }).addTo(padreMap);
+    padreTrailLine = L.polyline([], { color: '#1B4E9B', weight: 4, opacity: 0.85 }).addTo(padreMap);
+  }
+
+  function renderPadreRemote(snap) {
+    if (!snap || !snap.semaforo) return;
+    var sem = snap.semaforo;
+    var color = sem.color || 'gris';
+    var box = document.getElementById('vs-semaforo-padre');
+    if (box) {
+      box.setAttribute('data-state', color);
+      var t = document.getElementById('padre-sem-title');
+      var r = document.getElementById('padre-sem-reason');
+      var d = document.getElementById('padre-sem-dev');
+      var e = document.getElementById('padre-sem-eta');
+      var a = document.getElementById('padre-sem-acc');
+      if (t) t.textContent = sem.label || 'ESPERANDO TELEMETRÍA';
+      if (r) r.textContent = sem.reason || '—';
+      if (d) d.textContent = sem.deviationM !== null ? sem.deviationM + ' m' : '—';
+      if (e) e.textContent = sem.etaMin ? sem.etaMin + ' min' : '—';
+      if (a) a.textContent = sem.accuracyM !== null ? '±' + sem.accuracyM + ' m' : '—';
+
+      ['rojo', 'amarillo', 'verde', 'gris'].forEach(function (c) {
+        var dot = document.getElementById('padre-sl-' + c);
+        if (dot) dot.classList.toggle('is-on', c === color);
+      });
+    }
+
+    var destEl = document.getElementById('padre-gps-dest');
+    if (destEl && snap.destination) destEl.textContent = snap.destination.label || 'Destino';
+    var remEl = document.getElementById('padre-gps-rem');
+    if (remEl) remEl.textContent = sem.remainingM !== null ? sem.remainingM + ' m' : '—';
+    var coordsEl = document.getElementById('padre-gps-coords');
+    if (coordsEl && snap.lastPos) coordsEl.textContent = snap.lastPos.lat.toFixed(5) + ', ' + snap.lastPos.lng.toFixed(5);
+    var updEl = document.getElementById('padre-gps-updated');
+    if (updEl) updEl.textContent = snap.lastUpdateLima || sem.updatedAt || '—';
+
+    // Advertencia de ubicación desactualizada (> 60s)
+    var staleEl = document.getElementById('padre-stale-warning');
+    if (staleEl) {
+      var isStale = snap.active && snap.lastUpdateTs && ((Date.now() - snap.lastUpdateTs) > 60000);
+      staleEl.style.display = isStale ? 'block' : 'none';
+    }
+
+    if (padreMap && snap.lastPos) {
+      padreMarker.setLatLng([snap.lastPos.lat, snap.lastPos.lng]);
+      padreMap.panTo([snap.lastPos.lat, snap.lastPos.lng], { animate: true });
+      if (snap.plannedRoute && snap.plannedRoute.length) {
+        padrePlannedLine.setLatLngs(snap.plannedRoute.map(function (p) { return [p.lat, p.lng]; }));
+      }
+    }
+  }
+
+  if (window.ViaSeguraTracking) {
+    ViaSeguraTracking.onUpdate(function (snap) {
+      renderTrackingUI(snap);
+      renderPadreRemote(snap);
+    });
+  }
+
+  if (window.BroadcastChannel) {
+    try {
+      var bc = new BroadcastChannel('viasegura-realtime');
+      bc.addEventListener('message', function (ev) {
+        if (ev.data && ev.data.type === 'tracking_update' && ev.data.payload) {
+          renderPadreRemote(ev.data.payload);
+        }
+      });
+    } catch (e) {}
+  }
+
+  var padreMapEl = document.getElementById('padre-map');
+  if (padreMapEl && window.IntersectionObserver) {
+    new IntersectionObserver(function (entries) {
+      if (entries[0].isIntersecting) setTimeout(initPadreMap, 120);
+    }, { threshold: 0.1 }).observe(padreMapEl);
+  }
 })();
 </script>
 

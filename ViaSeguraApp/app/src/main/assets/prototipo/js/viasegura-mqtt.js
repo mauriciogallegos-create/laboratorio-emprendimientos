@@ -17,14 +17,23 @@
   'use strict';
 
   /* ═══════════════════════════════════════════
-     CONFIGURACIÓN
+     CONFIGURACIÓN (sin credenciales hardcodeadas)
+     Lee de window.VIASEGURA_MQTT_CONFIG o localStorage('vs_mqtt_cfg')
   ═══════════════════════════════════════════ */
+  var _extCfg = (function () {
+    if (global.VIASEGURA_MQTT_CONFIG) return global.VIASEGURA_MQTT_CONFIG;
+    try { return JSON.parse(localStorage.getItem('vs_mqtt_cfg') || '{}'); } catch (e) { return {}; }
+  })();
+
   var CFG = {
-    host    : '157.245.88.132',
-    wsPort  : 9001,
-    user    : 'IotUser',
-    pass    : 'LosSigmas1A',
-    clientId: 'ViaSegura_App_' + Math.random().toString(16).substr(2, 6),
+    host    : _extCfg.host || 'viasegura-mauricio.xyz',
+    wsPort  : _extCfg.wsPort || 9001,
+    useTLS  : Boolean(_extCfg.useTLS),
+    user    : _extCfg.user || '',
+    pass    : _extCfg.pass || '',
+    instId  : _extCfg.instId || 'tecsup-aqp',
+    deviceId: _extCfg.deviceId || 'APP-MOVIL-01',
+    clientId: 'ViaSegura_App_' + Date.now().toString(36) + '_' + Math.random().toString(16).substr(2, 5),
     topics  : {
       distancia : 'viasegura/distancia',
       led       : 'viasegura/led',
@@ -206,7 +215,12 @@
       onStatus && onStatus('error', 'Librería MQTT no cargada');
       return;
     }
-    var url = 'ws://' + CFG.host + ':' + CFG.wsPort + '/mqtt';
+    if (!CFG.user || !CFG.pass) {
+      onStatus && onStatus('error', 'Configura credenciales MQTT en Ajustes o VIASEGURA_MQTT_CONFIG');
+      return;
+    }
+    var proto = CFG.useTLS ? 'wss://' : 'ws://';
+    var url = proto + CFG.host + ':' + CFG.wsPort + '/mqtt';
     onStatus && onStatus('conectando', 'Conectando a ' + url + '...');
 
     State.client = mqtt.connect(url, {
@@ -214,7 +228,19 @@
       username   : CFG.user,
       password   : CFG.pass,
       keepalive  : 30,
-      reconnectPeriod: 5000
+      reconnectPeriod: 5000,
+      will: {
+        topic: 'viasegura/' + CFG.instId + '/' + CFG.deviceId + '/status',
+        payload: JSON.stringify({
+          eventId: 'lwt-' + Date.now(),
+          deviceId: CFG.deviceId,
+          eventType: 'DISCONNECTED',
+          status: 'OFFLINE',
+          ts: Date.now()
+        }),
+        qos: 1,
+        retain: true
+      }
     });
 
     State.client.on('connect', function () {
@@ -332,13 +358,13 @@
   ═══════════════════════════════════════════ */
   var PANEL_CSS = `
     <style id="vs-mqtt-style">
-    /* ── FAB ── */
+    /* ── FAB (ubicado sobre la barra inferior para no tapar navegación) ── */
     .vs-mqtt-fab{
-      position:fixed;bottom:20px;right:16px;z-index:9999;
-      background:#1a73e8;color:#fff;border:none;border-radius:50px;
-      padding:10px 16px;font-size:13px;font-weight:700;cursor:pointer;
-      box-shadow:0 4px 16px rgba(26,115,232,.4);
-      display:flex;align-items:center;gap:8px;transition:transform .2s;
+      position:fixed;bottom:82px;right:14px;z-index:9999;
+      background:#0F2A4A;color:#fff;border:1px solid rgba(255,255,255,.18);border-radius:50px;
+      padding:8px 13px;font-size:12px;font-weight:700;cursor:pointer;
+      box-shadow:0 4px 16px rgba(15,42,74,.45);
+      display:flex;align-items:center;gap:7px;transition:transform .2s;
       font-family:'Segoe UI',sans-serif;
     }
     .vs-mqtt-fab:hover{transform:scale(1.04);}
@@ -350,8 +376,8 @@
 
     /* ── Panel ── */
     #vs-mqtt-panel{
-      position:fixed;bottom:68px;right:12px;z-index:9998;
-      width:300px;background:#1a1a2e;color:#e0e0e0;
+      position:fixed;bottom:130px;right:12px;z-index:9998;
+      width:300px;max-height:70vh;overflow-y:auto;background:#1a1a2e;color:#e0e0e0;
       border-radius:16px;padding:16px;
       box-shadow:0 8px 32px rgba(0,0,0,.55);
       font-family:'Segoe UI',sans-serif;font-size:12px;
@@ -601,13 +627,53 @@
     init();
   }
 
+  /* ── Publicar estado de seguimiento estructurado (Smart Tracking -> ESP32) ── */
+  function publishTracking(snapshot) {
+    if (!State.connected || !State.client || !snapshot) return false;
+    var stId = (snapshot.student && snapshot.student.id) || 'EST-001';
+    var topic = 'viasegura/' + CFG.instId + '/' + CFG.deviceId + '/' + stId + '/tracking';
+    var evtId = 'evt-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6);
+    var payload = {
+      eventId: evtId,
+      deviceId: CFG.deviceId,
+      studentId: stId,
+      eventType: snapshot.sosActive ? 'SOS' : 'TRACKING',
+      status: snapshot.semaforo ? snapshot.semaforo.color : 'gris',
+      label: snapshot.semaforo ? snapshot.semaforo.label : '',
+      deviationM: snapshot.semaforo ? snapshot.semaforo.deviationM : null,
+      accuracyM: snapshot.semaforo ? snapshot.semaforo.accuracyM : null,
+      lat: snapshot.lastPos ? snapshot.lastPos.lat : null,
+      lng: snapshot.lastPos ? snapshot.lastPos.lng : null,
+      timestamp: snapshot.lastUpdateLima || new Date().toISOString(),
+      ackRequired: Boolean(snapshot.sosActive)
+    };
+    State.client.publish(topic, JSON.stringify(payload), { qos: snapshot.sosActive ? 1 : 0 });
+    // Sincronizar LEDs físicos del ESP32 con prioridad
+    if (snapshot.semaforo && snapshot.semaforo.color) {
+      State.client.publish(CFG.topics.estado, JSON.stringify({
+        eventId: evtId,
+        color: snapshot.semaforo.color,
+        sos: Boolean(snapshot.sosActive),
+        studentId: stId,
+        deviationM: snapshot.semaforo.deviationM
+      }));
+    }
+    return true;
+  }
+
   /* ── Exportar API pública ── */
   global.VsMQTT = {
     conectar       : conectar,
     desconectar    : desconectar,
     enviarComando  : enviarComando,
     calcularSemaforo: calcularSemaforo,
+    publishTracking: publishTracking,
+    configure      : function (c) {
+      Object.assign(CFG, c || {});
+      try { localStorage.setItem('vs_mqtt_cfg', JSON.stringify(CFG)); } catch (e) {}
+    },
     state          : State
   };
+  global.ViaSeguraMQTT = global.VsMQTT;
 
 })(window);

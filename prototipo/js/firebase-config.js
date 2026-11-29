@@ -8,6 +8,7 @@ window.VIASEGURA_FIREBASE_CONFIG = {
   // messagingSenderId: "TU_SENDER_ID",
   // appId: "TU_APP_ID"
 };
+window.VIA_SEGURA_FIREBASE_CONFIG = window.VIASEGURA_FIREBASE_CONFIG;
 
 window.ViaSeguraFirebase = (function(){
   const cfg = window.VIASEGURA_FIREBASE_CONFIG || {};

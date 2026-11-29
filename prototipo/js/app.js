@@ -1,4 +1,4 @@
-/*
+﻿/*
  * VíaSegura Perú - Motor de aplicación (capa cliente)
  * ---------------------------------------------------
  * Agrega lógica funcional al prototipo visual existente sin alterar su estética.
@@ -372,6 +372,7 @@
       gps: null,
       gpsError: null,
       tripStart: null,
+      journeyActive: false,
       geoRadius: 500
     },
     reset() { Store.state.user = null; },
@@ -2582,7 +2583,7 @@
 
   function updateTripElapsed() {
     const el = document.querySelector('[data-gps-elapsed]');
-    if (!el || !Store.state.tripStart) return;
+    if (!el) return; if (!Store.state.journeyActive || !Store.state.tripStart) { el.textContent = '0 min'; return; }
     const mins = Math.max(0, Math.floor((Date.now() - Store.state.tripStart) / 60000));
     el.textContent = mins + ' min';
   }
@@ -2628,60 +2629,22 @@
       geoColor = 'var(--danger)';
     }
 
-    // Actualizar indicador de geocerca
-    document.querySelectorAll('[data-gps-geofence]').forEach(function (n) {
-      n.textContent = geoText;
-      n.style.color = geoColor;
-    });
+    // El semáforo y estado de recorrido los gestiona ViaSeguraTracking como fuente única de verdad.
+    // Solo actualizamos estado básico de GPS si ViaSeguraTracking no está activo.
+    const trackingSnap = window.ViaSeguraTracking && typeof ViaSeguraTracking.getSnapshot === 'function'
+      ? ViaSeguraTracking.getSnapshot()
+      : null;
 
-    // Actualizar tarjeta del semáforo en pantalla recorrido
-    const semaforoBox = document.querySelector('#recorrido [data-semaforo]');
-    if (semaforoBox) {
-      const semConfigs = {
-        verde: { emoji: '🟢', titulo: 'SEGURO · EN RUTA', desc: 'Dentro del perímetro seguro de la institución (' + (dist || 0) + 'm)', bg: 'var(--success)' },
-        amarillo: { emoji: '🟡', titulo: 'PRECAUCIÓN · DESVIADO', desc: 'El estudiante se está alejando de la ruta prevista (' + (dist || 0) + 'm)', bg: 'var(--warning)' },
-        rojo: { emoji: '🔴', titulo: 'PELIGRO · FUERA DE RUTA', desc: 'Estudiante fuera del rango de seguridad (' + (dist || 0) + 'm)', bg: 'var(--danger)' },
-        desconocido: { emoji: '⚪', titulo: 'BUSCANDO GPS', desc: 'Esperando señal de geolocalización...', bg: '#64748b' }
-      };
-      const cur = semConfigs[riesgoNivel] || semConfigs.desconocido;
-      semaforoBox.innerHTML =
-        '<div style="display:flex;align-items:center;gap:12px;background:' + cur.bg + ';color:#fff;border-radius:12px;padding:12px 14px;font-weight:700;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,0.12);">' +
-        '<span style="font-size:24px;">' + cur.emoji + '</span>' +
-        '<div style="flex:1;">' +
-        '<div>' + cur.titulo + '</div>' +
-        '<div style="font-weight:400;font-size:11px;opacity:0.9;margin-top:2px;">' + cur.desc + '</div>' +
-        '</div>' +
-        '</div>';
+    if (!trackingSnap || !trackingSnap.active) {
+      document.querySelectorAll('[data-gps-geofence]').forEach(function (n) {
+        n.textContent = g ? 'GPS listo (sin recorrido activo)' : 'Buscando GPS…';
+        n.style.color = 'var(--text-muted)';
+      });
+      document.querySelectorAll('[data-gps-status]').forEach(function (n) {
+        n.textContent = 'En espera';
+        n.style.color = 'var(--text-muted)';
+      });
     }
-
-    // Actualizar las luces físicas del semáforo de 3 colores
-    const lVerde = el('vs-sl-verde');
-    const lAmarillo = el('vs-sl-amarillo');
-    const lRojo = el('vs-sl-rojo');
-    if (lVerde && lAmarillo && lRojo) {
-      lVerde.style.opacity = riesgoNivel === 'verde' ? '1' : '0.2';
-      lVerde.style.boxShadow = riesgoNivel === 'verde' ? '0 0 14px 4px #22c55e88' : 'none';
-
-      lAmarillo.style.opacity = riesgoNivel === 'amarillo' ? '1' : '0.2';
-      lAmarillo.style.boxShadow = riesgoNivel === 'amarillo' ? '0 0 14px 4px #f59e0b88' : 'none';
-
-      lRojo.style.opacity = riesgoNivel === 'rojo' ? '1' : '0.2';
-      lRojo.style.boxShadow = riesgoNivel === 'rojo' ? '0 0 18px 6px #ef4444aa' : 'none';
-      lRojo.style.animation = riesgoNivel === 'rojo' ? 'vs-pulse-rojo 1s infinite' : '';
-    }
-
-    // Enviar comando al ESP32 vía MQTT según el nivel de riesgo del GPS
-    if (mqttIsConnected && mqttClientInstance && riesgoNivel !== 'desconocido') {
-      if (riesgoNivel === 'verde') mqttClientInstance.publish('viasegura/comando', 'GPS_VERDE');
-      else if (riesgoNivel === 'amarillo') mqttClientInstance.publish('viasegura/comando', 'GPS_AMARILLO');
-      else if (riesgoNivel === 'rojo') mqttClientInstance.publish('viasegura/comando', 'GPS_ROJO');
-    }
-
-    const alerta = riesgoNivel === 'amarillo' || riesgoNivel === 'rojo';
-    document.querySelectorAll('[data-gps-status]').forEach(function (n) {
-      n.textContent = riesgoNivel === 'rojo' ? 'Peligro' : riesgoNivel === 'amarillo' ? 'Alerta' : 'Normal';
-      n.style.color = geoColor;
-    });
 
     setText('[data-gps-lastupdate]', g
       ? 'Ubicación en vivo · ' + timeAgo(g.ts).toLowerCase()
@@ -2739,7 +2702,7 @@
   function onScreenEnter(id) {
     if (!id) return;
     if (id === 'recorrido' || id === 'padre' || id === 'puntos') {
-      if (id === 'recorrido' && !Store.state.tripStart) Store.state.tripStart = Date.now();
+      // tripStart y journeyActive se activan solo desde vsStartSmartJourney()
       updateGpsUi();
     }
     if (id === 'puntos') { populateSafeSchoolSelect(); renderSafePoints(); }
@@ -3168,4 +3131,56 @@
     placeEmbedUrl: placeEmbedUrl,
     routeEmbedUrl: routeEmbedUrl
   };
+
+  // Sincronización en tiempo real con el Escáner de Cámara / Panel Web
+  function handleRemoteRouteStatus(data) {
+    if (!data || !data.zone) return;
+    const semaforoBoxes = document.querySelectorAll('[data-semaforo]');
+    const z = data.zone; // 'green' | 'amber' | 'red'
+    const semConfigs = {
+      green: { emoji: '🟢', titulo: '🟢 SEGURO · EN RUTA', desc: 'Dentro del carril seguro proyectado (Escáner IA)', bg: 'var(--success)' },
+      amber: { emoji: '🟡', titulo: '🟡 PRECAUCIÓN · DESVIADO', desc: 'Desviado del centro de la ruta (' + (data.desvio || '0.35m') + ')', bg: 'var(--warning)' },
+      red:   { emoji: '🔴', titulo: '🔴 PELIGRO · FUERA DE RUTA', desc: '¡Atención! Estudiante fuera de trayectoria segura', bg: 'var(--danger)', pulse: true }
+    };
+    const cur = semConfigs[z] || semConfigs.green;
+    semaforoBoxes.forEach(function (box) {
+      box.innerHTML =
+        '<div style="display:flex;align-items:center;gap:12px;background:' + cur.bg + ';color:#fff;border-radius:12px;padding:12px 14px;font-weight:700;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,0.12);' + (cur.pulse ? 'animation:vs-pulse-rojo 0.6s infinite alternate;' : '') + '">' +
+        '<span style="font-size:24px;">' + cur.emoji + '</span>' +
+        '<div style="flex:1;">' +
+        '<div>' + cur.titulo + '</div>' +
+        '<div style="font-weight:400;font-size:11px;opacity:0.9;margin-top:2px;">' + cur.desc + '</div>' +
+        '</div>' +
+        '</div>';
+    });
+
+    const lVerde = el('vs-sl-verde');
+    const lAmarillo = el('vs-sl-amarillo');
+    const lRojo = el('vs-sl-rojo');
+    if (lVerde && lAmarillo && lRojo) {
+      lVerde.style.opacity = z === 'green' ? '1' : '0.2';
+      lVerde.style.boxShadow = z === 'green' ? '0 0 14px 4px #22c55e88' : 'none';
+      lAmarillo.style.opacity = z === 'amber' ? '1' : '0.2';
+      lAmarillo.style.boxShadow = z === 'amber' ? '0 0 14px 4px #f59e0b88' : 'none';
+      lRojo.style.opacity = z === 'red' ? '1' : '0.2';
+      lRojo.style.boxShadow = z === 'red' ? '0 0 18px 6px #ef4444aa' : 'none';
+      lRojo.style.animation = z === 'red' ? 'vs-pulse-rojo 0.6s infinite alternate' : '';
+    }
+  }
+
+  if (window.BroadcastChannel) {
+    try {
+      const bc = new BroadcastChannel('viasegura-realtime');
+      bc.onmessage = function (ev) {
+        if (ev.data && ev.data.type === 'route_status') {
+          handleRemoteRouteStatus(ev.data);
+        }
+      };
+    } catch(e) {}
+  }
+  window.addEventListener('storage', function (ev) {
+    if (ev.key === 'vs_route_status' && ev.newValue) {
+      try { handleRemoteRouteStatus(JSON.parse(ev.newValue)); } catch(e) {}
+    }
+  });
 })();

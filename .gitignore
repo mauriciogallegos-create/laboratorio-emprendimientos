@@ -10,3 +10,8 @@ update_cam2.js
 apply_monitor_improve.js
 patch_cameras_heatmap.js
 patch_assets_cams.js
+
+# ESP32 credentials - NEVER commit
+firmware_esp32/secrets.h
+*.h.local
+
