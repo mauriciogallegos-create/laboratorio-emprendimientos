@@ -1,0 +1,388 @@
+/*
+ * VíaSegura Smart Vision — Módulo Independiente de Innovación
+ * 4 Apartados:
+ *   1. Escaneo inteligente (Cámara real + MediaPipe Pose + Semáforo digital)
+ *   2. Mapa de calor (Acumulación real de intensidad de movimiento 2D)
+ *   3. Calibración de rangos (Centro, ancho de carril, perspectiva física, sensibilidad)
+ *   4. Historial y estadísticas (Tiempos en rango, desviaciones acumuladas)
+ */
+
+:root {
+  --sv-navy: #0F2A4A;
+  --sv-blue: #1B4E9B;
+  --sv-surface: #ffffff;
+  --sv-card-bg: #f8fafc;
+  --sv-border: #e2e8f0;
+  --sv-text: #0f172a;
+  --sv-muted: #64748b;
+  --sv-green: #22c55e;
+  --sv-amber: #f59e0b;
+  --sv-red: #ef4444;
+  --sv-gray: #94a3b8;
+}
+
+body.dark-mode, body.dark {
+  --sv-surface: #1e293b;
+  --sv-card-bg: #0f172a;
+  --sv-border: #334155;
+  --sv-text: #f8fafc;
+  --sv-muted: #94a3b8;
+}
+
+/* Contenedor principal de Smart Vision */
+.sv-module-container {
+  background: var(--sv-surface);
+  border: 1px solid var(--sv-border);
+  border-radius: 16px;
+  box-shadow: 0 4px 20px rgba(15, 42, 74, 0.08);
+  margin-bottom: 24px;
+  overflow: hidden;
+  font-family: inherit;
+}
+
+/* Header institucional del módulo */
+.sv-module-header {
+  background: linear-gradient(135deg, #0F2A4A 0%, #1B4E9B 100%);
+  color: #ffffff;
+  padding: 16px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.sv-module-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sv-module-title h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.sv-module-title .sv-pill-tag {
+  background: rgba(255, 255, 255, 0.15);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.5px;
+}
+
+.sv-status-badges {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.sv-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sv-badge.ready   { background: rgba(34, 197, 94, 0.2); color: #86efac; border: 1px solid #22c55e; }
+.sv-badge.waiting { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; border: 1px solid #64748b; }
+.sv-badge.alert   { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid #ef4444; }
+
+/* ── Menú de 4 Apartados (Tabs) ── */
+.sv-nav-tabs {
+  display: flex;
+  background: var(--sv-card-bg);
+  border-bottom: 1px solid var(--sv-border);
+  padding: 6px 12px 0 12px;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.sv-tab-btn {
+  background: transparent;
+  border: none;
+  border-bottom: 3px solid transparent;
+  color: var(--sv-muted);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 10px 14px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.sv-tab-btn:hover {
+  color: var(--sv-text);
+}
+
+.sv-tab-btn.active {
+  color: var(--sv-blue);
+  border-bottom-color: var(--sv-blue);
+  font-weight: 700;
+}
+
+body.dark-mode .sv-tab-btn.active, body.dark .sv-tab-btn.active {
+  color: #38bdf8;
+  border-bottom-color: #38bdf8;
+}
+
+/* Contenido de cada pestaña */
+.sv-tab-content {
+  display: none;
+  padding: 18px;
+}
+
+.sv-tab-content.active {
+  display: block;
+}
+
+/* ── Apartado 1: Escaneo Inteligente ── */
+.sv-viewfinder-box {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16/9;
+  background: #020617;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: inset 0 0 40px rgba(0,0,0,0.8);
+}
+
+.sv-viewfinder-video,
+.sv-viewfinder-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.sv-viewfinder-canvas {
+  z-index: 2;
+}
+
+.sv-viewfinder-prompt {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.85);
+  color: #ffffff;
+  text-align: center;
+  padding: 20px;
+  gap: 12px;
+}
+
+/* Semáforo Digital Superior en HUD */
+.sv-hud-traffic {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(15, 23, 42, 0.82);
+  backdrop-filter: blur(8px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.sv-light-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  opacity: 0.25;
+  transition: opacity 0.25s, box-shadow 0.25s;
+}
+
+.sv-light-dot.green  { background: #22c55e; }
+.sv-light-dot.amber  { background: #f59e0b; }
+.sv-light-dot.red    { background: #ef4444; }
+.sv-light-dot.gray   { background: #94a3b8; }
+.sv-light-dot.is-on  { opacity: 1; box-shadow: 0 0 10px currentColor; }
+
+.sv-hud-traffic-status {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: #ffffff;
+}
+
+/* Barra inferior del HUD */
+.sv-hud-footer {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 5;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: rgba(15, 23, 42, 0.82);
+  backdrop-filter: blur(8px);
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  font-size: 11px;
+}
+
+.sv-controls-bar {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+
+.sv-btn-action {
+  flex: 1;
+  min-width: 140px;
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  border-radius: 10px;
+  border: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: transform 0.15s, opacity 0.15s;
+}
+
+.sv-btn-action:active { transform: scale(0.97); }
+.sv-btn-primary { background: #0F2A4A; color: #fff; }
+.sv-btn-primary:hover { background: #1B4E9B; }
+.sv-btn-outline { background: transparent; border: 1px solid var(--sv-border); color: var(--sv-text); }
+.sv-btn-outline:hover { background: var(--sv-card-bg); }
+
+/* ── Apartado 2: Mapa de Calor ── */
+.sv-heatmap-view {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16/9;
+  background: #020617;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.sv-heatmap-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.sv-heatmap-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: var(--sv-card-bg);
+  border-radius: 10px;
+  margin-top: 12px;
+  border: 1px solid var(--sv-border);
+  font-size: 12px;
+}
+
+.sv-gradient-bar {
+  height: 10px;
+  flex: 1;
+  margin: 0 16px;
+  border-radius: 5px;
+  background: linear-gradient(to right, #0000ff, #00ffff, #00ff00, #ffff00, #ff0000);
+}
+
+/* ── Apartado 3: Calibración de Rangos ── */
+.sv-calib-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.sv-calib-card {
+  background: var(--sv-card-bg);
+  border: 1px solid var(--sv-border);
+  border-radius: 12px;
+  padding: 14px;
+}
+
+.sv-calib-card label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--sv-text);
+  margin-bottom: 8px;
+}
+
+.sv-calib-card input[type="range"] {
+  width: 100%;
+  accent-color: var(--sv-blue);
+  cursor: pointer;
+}
+
+/* ── Apartado 4: Historial y Estadísticas ── */
+.sv-stats-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.sv-kpi-card {
+  background: var(--sv-card-bg);
+  border: 1px solid var(--sv-border);
+  border-radius: 12px;
+  padding: 12px;
+  text-align: center;
+}
+
+.sv-kpi-val {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--sv-blue);
+}
+
+body.dark-mode .sv-kpi-val, body.dark .sv-kpi-val {
+  color: #38bdf8;
+}
+
+.sv-kpi-lbl {
+  font-size: 11px;
+  color: var(--sv-muted);
+  margin-top: 4px;
+}
+
+.sv-event-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.sv-event-table th, .sv-event-table td {
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--sv-border);
+}
+
+.sv-event-table th {
+  background: var(--sv-card-bg);
+  color: var(--sv-muted);
+  font-weight: 700;
+}
