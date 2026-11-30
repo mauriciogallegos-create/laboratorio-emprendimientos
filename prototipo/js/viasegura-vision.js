@@ -1,17 +1,13 @@
 /*
  * VíaSegura Smart Vision — Motor Independiente (UI Dark / Innovación)
  * ===================================================================
- * Motor Dual de Visión Artificial para Seguridad Escolar:
- *   1. MediaPipe Pose IA (cuando WASM/CDN está disponible)
- *   2. Optical Presence & Silhouette CV Analyzer (motor local autónomo para WebView/Offline)
- *
- * Características:
- *   - HUD Cyberpunk con rejilla de perspectiva y delimitación de carril verde
- *   - Esqueleto estilizado con articulaciones bioluminiscentes y radar de pies
- *   - Semáforo superior de 3 estados [🟢 🟡 🔴]
- *   - 4 métricas en vivo: Desviación (%), Visibilidad pose (%), Referencia, Personas
- *   - Mapa de calor 2D táctico acumulativo con gradiente térmico de concentración
- *   - 100% independiente: Sin ESP32, sin MQTT, sin VPS para el análisis
+ * Motor de Escaneo Láser y Visión Artificial Avanzada para Seguridad Escolar:
+ *   1. Escáner Láser Biométrico con haz de barrido continuo (Laser Scan Sweep)
+ *   2. Retícula de seguimiento facial inteligente y bounding box de sujeto
+ *   3. Esqueleto biomecánico adaptativo (modo primer plano / cuerpo completo)
+ *   4. Corredor seguro no invasivo con perspectiva y semáforo [🟢 🟡 🔴]
+ *   5. Mapa de calor 2D térmico completo (rostro, torso, cuerpo y trayectoria)
+ *   6. 100% independiente: Edge Computing sin dependencias de ESP32, MQTT o VPS
  */
 (function (global) {
   'use strict';
@@ -20,9 +16,9 @@
 
   var calib = {
     centerX: 0.50,
-    corridorWidth: 0.32,
+    corridorWidth: 0.34,
     warningMargin: 0.10,
-    minConfidence: 0.45
+    minConfidence: 0.40
   };
 
   try {
@@ -42,20 +38,26 @@
     referenceLabel: 'Pies / suelo',
     lastDetectionTs: 0,
     activeFootX: 0.50,
-    activeFootY: 0.85,
-    isInferring: false
+    activeFootY: 0.88,
+    activeHeadX: 0.50,
+    activeHeadY: 0.28,
+    activeBBox: null,        // { minX, minY, maxX, maxY }
+    isUpperBodyOnly: true,
+    isInferring: false,
+    scanBeamYNorm: 0.0,
+    scanBeamDir: 1
   };
 
-  // Buffer de mapa de calor 2D táctico
-  var HEAT_COLS = 60;
-  var HEAT_ROWS = 45;
+  // Buffer de mapa de calor 2D táctico (Alta resolución térmica)
+  var HEAT_COLS = 64;
+  var HEAT_ROWS = 52;
   var heatGrid = new Float32Array(HEAT_COLS * HEAT_ROWS);
-  var heatMax = 0.01;
+  var heatMax = 0.05;
 
-  // Canvas offscreen para análisis óptico de silueta / presencia (fallback ultra-rápido)
+  // Canvas offscreen para análisis óptico de silueta, rostro y presencia
   var offCanvas = document.createElement('canvas');
   offCanvas.width = 80;
-  offCanvas.height = 60;
+  offCanvas.height = 64;
   var offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
   var prevImageData = null;
 
@@ -63,7 +65,7 @@
     try { localStorage.setItem(STORAGE_CALIB_KEY, JSON.stringify(calib)); } catch (e) {}
   }
 
-  /* ── Inicialización MediaPipe con Fallback Garantizado ── */
+  /* ── Inicialización MediaPipe con Fallback Local Inmediato ── */
   function initPose() {
     if (state.poseModel) return Promise.resolve(state.poseModel);
 
@@ -92,11 +94,11 @@
         });
 
         pose.setOptions({
-          modelComplexity: 0, // 0 = ultra rápido y óptimo para celulares / webview
+          modelComplexity: 0,
           smoothLandmarks: true,
           enableSegmentation: false,
           minDetectionConfidence: calib.minConfidence,
-          minTrackingConfidence: 0.5
+          minTrackingConfidence: 0.45
         });
 
         pose.onResults(onPoseResults);
@@ -105,7 +107,7 @@
         state.engineType = 'mediapipe';
         clearTimeout(timer);
         resolved = true;
-        updateEngineBadge('MediaPipe Pose');
+        updateEngineBadge('MediaPipe Pose (IA)');
         resolve(pose);
       } catch (err) {
         clearTimeout(timer);
@@ -137,8 +139,7 @@
     drawCyberpunkGrid(ctx, w, h);
 
     var lm = results && results.poseLandmarks;
-    if (!lm || lm.length < 10) {
-      // Si MediaPipe no detectó en este frame, ejecutar el analizador óptico de respaldo
+    if (!lm || lm.length < 8) {
       analyzeOpticalSilhouette(video, ctx, w, h);
       return;
     }
@@ -146,49 +147,68 @@
     state.lastDetectionTs = Date.now();
     state.peopleCount = 1;
 
-    // Calcular visibilidad promedio de torso y piernas
-    var visSum = 0;
-    var visCount = 0;
-    var keyIndices = [11, 12, 23, 24, 25, 26, 27, 28];
-    for (var i = 0; i < keyIndices.length; i++) {
-      var idx = keyIndices[i];
-      if (lm[idx] && typeof lm[idx].visibility === 'number') {
-        visSum += lm[idx].visibility;
-        visCount++;
-      }
-    }
-    state.visibilityPct = visCount > 0 ? Math.min(99, Math.round((visSum / visCount) * 100)) : 88;
+    // Determinar si es plano cercano (cabeza/hombros) o cuerpo entero
+    var hasFeet = (lm[27] && lm[27].visibility > 0.30) || (lm[28] && lm[28].visibility > 0.30);
+    state.isUpperBodyOnly = !hasFeet;
 
-    // Localización basada en los pies / suelo
-    var footX = 0.5;
-    var footY = 0.88;
-    var footCount = 0;
-    if (lm[27] && lm[27].visibility > 0.25) { footX += lm[27].x; footY += lm[27].y; footCount++; }
-    if (lm[28] && lm[28].visibility > 0.25) { footX += lm[28].x; footY += lm[28].y; footCount++; }
+    // Centro y cabeza
+    var headX = lm[0] ? lm[0].x : 0.5;
+    var headY = lm[0] ? lm[0].y : 0.25;
+    state.activeHeadX = headX;
+    state.activeHeadY = headY;
 
-    if (footCount > 0) {
-      footX = footX / (footCount + 1);
-      footY = footY / (footCount + 1);
-    } else if (lm[23] && lm[24]) {
-      footX = (lm[23].x + lm[24].x) / 2;
-      footY = Math.min(0.95, ((lm[23].y + lm[24].y) / 2) + 0.35);
+    // Calcular posición de referencia (pies si visibles, o proyección inferior)
+    var footX = headX;
+    var footY = 0.90;
+
+    if (hasFeet) {
+      var fx = 0, fy = 0, count = 0;
+      if (lm[27] && lm[27].visibility > 0.3) { fx += lm[27].x; fy += lm[27].y; count++; }
+      if (lm[28] && lm[28].visibility > 0.3) { fx += lm[28].x; fy += lm[28].y; count++; }
+      footX = fx / count;
+      footY = fy / count;
+      state.referenceLabel = 'Pies / suelo';
+    } else if (lm[11] && lm[12]) {
+      footX = (lm[11].x + lm[12].x) / 2;
+      footY = 0.88;
+      state.referenceLabel = 'Torso / postura';
     }
 
     state.activeFootX = footX;
     state.activeFootY = footY;
 
-    // Evaluar desviación respecto al carril
+    // Visibilidad pose
+    var visSum = 0, visCount = 0;
+    for (var i = 0; i < lm.length; i++) {
+      if (lm[i] && typeof lm[i].visibility === 'number') {
+        visSum += lm[i].visibility;
+        visCount++;
+      }
+    }
+    state.visibilityPct = visCount > 0 ? Math.min(99, Math.round((visSum / visCount) * 100)) : 88;
+
     evaluateTrajectory(footX);
 
-    // Acumular en el mapa de calor
-    accumulateHeat(footX, footY);
+    // ACUMULACIÓN TÉRMICA COMPLETA: Rostro, hombros, torso y pies
+    accumulateHeatArea(headX, headY, 6, 0.40); // Rostro caliente
+    if (lm[11] && lm[12]) {
+      accumulateHeatArea(lm[11].x, lm[11].y, 5, 0.25);
+      accumulateHeatArea(lm[12].x, lm[12].y, 5, 0.25);
+      accumulateHeatArea((lm[11].x + lm[12].x) / 2, (lm[11].y + lm[12].y) / 2 + 0.1, 7, 0.30);
+    }
+    accumulateHeatArea(footX, footY, 5, 0.25);
 
-    // Dibujar esqueleto y puntero de pies
-    drawCyberpunkSkeleton(ctx, lm, w, h);
-    drawFeetIndicator(ctx, footX * w, footY * h, state.currentZone);
+    // RENDERIZADO VISUAL DEL ESCÁNER PROFESIONAL
+    drawLaserScanSweep(ctx, w, h);
+    drawFaceBiometricReticle(ctx, headX * w, headY * h, Math.max(30, w * 0.14), state.currentZone);
+    drawCyberpunkSkeleton(ctx, lm, w, h, state.isUpperBodyOnly);
+    if (!state.isUpperBodyOnly) {
+      drawFeetIndicator(ctx, footX * w, footY * h, state.currentZone);
+    }
+    drawScannerDiagnosticsHUD(ctx, w, h);
   }
 
-  /* ── Analizador Óptico Autónomo de Presencia & Silueta (Fallback Local) ── */
+  /* ── Analizador Óptico Autónomo (Rostro + Silueta + Movimiento) ── */
   function analyzeOpticalSilhouette(video, ctx, w, h) {
     if (!video || video.videoWidth === 0) return;
 
@@ -209,20 +229,18 @@
           var r = data[i], g = data[i + 1], b = data[i + 2];
           var lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
-          // Detección de presencia por contraste dinámico y tono
           var isSubject = false;
           if (prevImageData) {
             var pr = prevImageData.data[i];
             var pg = prevImageData.data[i + 1];
             var pb = prevImageData.data[i + 2];
             var diff = Math.abs(r - pr) + Math.abs(g - pg) + Math.abs(b - pb);
-            if (diff > 28) isSubject = true;
+            if (diff > 22) isSubject = true;
           }
 
-          // Detección por centro de masa de luminancia y piel/ropa
-          if (!isSubject && lum > 35 && lum < 225) {
+          if (!isSubject && lum > 32 && lum < 230) {
             var sat = Math.max(r, g, b) - Math.min(r, g, b);
-            if (sat > 18) isSubject = true;
+            if (sat > 16) isSubject = true;
           }
 
           if (isSubject) {
@@ -233,35 +251,62 @@
             if (x > maxX) maxX = x;
             if (y < minY) minY = y;
             if (y > maxY) maxY = y;
+
+            // ACUMULAR CALOR DIRECTO EN TODO EL CUERPO Y ROSTRO
+            var col = Math.floor((x / ow) * HEAT_COLS);
+            var row = Math.floor((y / oh) * HEAT_ROWS);
+            var idx = row * HEAT_COLS + col;
+            heatGrid[idx] = Math.min(10.0, heatGrid[idx] + 0.08);
+            if (heatGrid[idx] > heatMax) heatMax = heatGrid[idx];
           }
         }
       }
 
       prevImageData = frame;
 
-      // Si se detecta masa humana activa
-      var minThreshold = ow * oh * 0.05; // Al menos 5% de la escena con presencia
+      var minThreshold = ow * oh * 0.04;
       if (activePixels >= minThreshold && maxX > minX && maxY > minY) {
         state.lastDetectionTs = Date.now();
         state.peopleCount = 1;
-        state.visibilityPct = Math.min(96, Math.max(75, Math.round((activePixels / (ow * oh * 0.40)) * 100)));
+        state.visibilityPct = Math.min(97, Math.max(76, Math.round((activePixels / (ow * oh * 0.35)) * 100)));
 
         var normCenterX = (sumX / activePixels) / ow;
-        var normFootY = Math.min(0.92, (maxY / oh));
-        var normTopY = Math.max(0.08, (minY / oh));
+        var normTopY = Math.max(0.06, (minY / oh));
+        var normBottomY = Math.min(0.94, (maxY / oh));
+        var bodyHeightNorm = normBottomY - normTopY;
 
+        state.isUpperBodyOnly = bodyHeightNorm < 0.70;
+        state.activeHeadX = normCenterX;
+        state.activeHeadY = normTopY + Math.min(0.20, bodyHeightNorm * 0.25);
         state.activeFootX = normCenterX;
-        state.activeFootY = normFootY;
+        state.activeFootY = normBottomY;
+        state.referenceLabel = state.isUpperBodyOnly ? 'Rostro / Torso' : 'Pies / suelo';
 
         evaluateTrajectory(normCenterX);
-        accumulateHeat(normCenterX, normFootY);
 
-        // Sintetizar esqueleto visual fluido a partir del cuerpo detectado
-        var synthLm = synthesizeLandmarks(normCenterX, normTopY, normFootY, (maxX - minX) / ow);
-        drawCyberpunkSkeleton(ctx, synthLm, w, h);
-        drawFeetIndicator(ctx, normCenterX * w, normFootY * h, state.currentZone);
+        var bBox = {
+          minX: (minX / ow) * w,
+          minY: (minY / oh) * h,
+          maxX: (maxX / ow) * w,
+          maxY: (maxY / oh) * h
+        };
+        state.activeBBox = bBox;
+
+        // RENDERIZADO VISUAL DEL ESCÁNER ACTIVO
+        drawLaserScanSweep(ctx, w, h);
+        drawPersonBoundingBox(ctx, bBox.minX, bBox.minY, bBox.maxX, bBox.maxY, state.currentZone);
+        drawFaceBiometricReticle(ctx, state.activeHeadX * w, state.activeHeadY * h, Math.max(32, (bBox.maxX - bBox.minX) * 0.35), state.currentZone);
+
+        var synthLm = synthesizeLandmarks(normCenterX, normTopY, normBottomY, (maxX - minX) / ow, state.isUpperBodyOnly);
+        drawCyberpunkSkeleton(ctx, synthLm, w, h, state.isUpperBodyOnly);
+
+        if (!state.isUpperBodyOnly) {
+          drawFeetIndicator(ctx, normCenterX * w, normBottomY * h, state.currentZone);
+        }
+        drawScannerDiagnosticsHUD(ctx, w, h);
       } else {
-        // Sin sujeto detectable
+        // En espera de detección
+        drawLaserScanSweep(ctx, w, h);
         if (Date.now() - state.lastDetectionTs > 1500) {
           state.peopleCount = 0;
           state.visibilityPct = 0;
@@ -269,41 +314,322 @@
           updateStatus('gray', 'PERSONA NO DETECTADA');
         }
       }
-    } catch (e) {
-      // Fallback seguro silencioso
-    }
+    } catch (e) {}
   }
 
-  /* Generador de nodos esqueléticos biomecánicos a partir del bounding box */
-  function synthesizeLandmarks(cx, topY, footY, bodyWidth) {
-    var h = footY - topY;
-    var bw = Math.max(0.18, Math.min(0.35, bodyWidth * 0.7));
+  /* ── Generador Adaptativo de Postura (Primer Plano vs Cuerpo Entero) ── */
+  function synthesizeLandmarks(cx, topY, bottomY, bodyWidth, isUpperOnly) {
+    var h = bottomY - topY;
+    var bw = Math.max(0.20, Math.min(0.38, bodyWidth * 0.75));
     var hw = bw / 2;
 
-    var nose = { x: cx, y: topY + h * 0.08, visibility: 0.95 };
-    var lShoulder = { x: Math.max(0.05, cx - hw), y: topY + h * 0.22, visibility: 0.92 };
-    var rShoulder = { x: Math.min(0.95, cx + hw), y: topY + h * 0.22, visibility: 0.92 };
-    var lElbow = { x: Math.max(0.04, cx - hw * 1.3), y: topY + h * 0.42, visibility: 0.88 };
-    var rElbow = { x: Math.min(0.96, cx + hw * 1.3), y: topY + h * 0.42, visibility: 0.88 };
-    var lWrist = { x: Math.max(0.05, cx - hw * 1.1), y: topY + h * 0.58, visibility: 0.85 };
-    var rWrist = { x: Math.min(0.95, cx + hw * 1.1), y: topY + h * 0.58, visibility: 0.85 };
-
-    var lHip = { x: cx - hw * 0.7, y: topY + h * 0.54, visibility: 0.90 };
-    var rHip = { x: cx + hw * 0.7, y: topY + h * 0.54, visibility: 0.90 };
-    var lKnee = { x: cx - hw * 0.6, y: topY + h * 0.75, visibility: 0.89 };
-    var rKnee = { x: cx + hw * 0.6, y: topY + h * 0.75, visibility: 0.89 };
-    var lAnkle = { x: cx - hw * 0.5, y: footY, visibility: 0.92 };
-    var rAnkle = { x: cx + hw * 0.5, y: footY, visibility: 0.92 };
+    var nose = { x: cx, y: topY + h * 0.12, visibility: 0.95 };
+    var lShoulder = { x: Math.max(0.04, cx - hw), y: topY + h * 0.30, visibility: 0.92 };
+    var rShoulder = { x: Math.min(0.96, cx + hw), y: topY + h * 0.30, visibility: 0.92 };
+    var lElbow = { x: Math.max(0.02, cx - hw * 1.25), y: topY + h * 0.55, visibility: 0.88 };
+    var rElbow = { x: Math.min(0.98, cx + hw * 1.25), y: topY + h * 0.55, visibility: 0.88 };
+    var lWrist = { x: Math.max(0.04, cx - hw * 1.1), y: topY + h * 0.75, visibility: 0.85 };
+    var rWrist = { x: Math.min(0.96, cx + hw * 1.1), y: topY + h * 0.75, visibility: 0.85 };
 
     var lm = [];
     lm[0] = nose;
     lm[11] = lShoulder; lm[12] = rShoulder;
     lm[13] = lElbow;    lm[14] = rElbow;
     lm[15] = lWrist;    lm[16] = rWrist;
-    lm[23] = lHip;      lm[24] = rHip;
-    lm[25] = lKnee;     lm[26] = rKnee;
-    lm[27] = lAnkle;    lm[28] = rAnkle;
+
+    if (!isUpperOnly) {
+      var lHip = { x: cx - hw * 0.65, y: topY + h * 0.60, visibility: 0.90 };
+      var rHip = { x: cx + hw * 0.65, y: topY + h * 0.60, visibility: 0.90 };
+      var lKnee = { x: cx - hw * 0.55, y: topY + h * 0.80, visibility: 0.89 };
+      var rKnee = { x: cx + hw * 0.55, y: topY + h * 0.80, visibility: 0.89 };
+      var lAnkle = { x: cx - hw * 0.45, y: bottomY, visibility: 0.92 };
+      var rAnkle = { x: cx + hw * 0.45, y: bottomY, visibility: 0.92 };
+      lm[23] = lHip;   lm[24] = rHip;
+      lm[25] = lKnee;  lm[26] = rKnee;
+      lm[27] = lAnkle; lm[28] = rAnkle;
+    }
+
     return lm;
+  }
+
+  /* ── 1. Haz de Escaneo Láser Continuo (Laser Scan Sweep) ── */
+  function drawLaserScanSweep(ctx, w, h) {
+    ctx.save();
+    state.scanBeamYNorm += state.scanBeamDir * 0.009;
+    if (state.scanBeamYNorm >= 1.0) { state.scanBeamYNorm = 1.0; state.scanBeamDir = -1; }
+    if (state.scanBeamYNorm <= 0.0) { state.scanBeamYNorm = 0.0; state.scanBeamDir = 1; }
+
+    var y = state.scanBeamYNorm * h;
+    var beamGrad = ctx.createLinearGradient(0, y - 28, 0, y + 28);
+    beamGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+    beamGrad.addColorStop(0.4, 'rgba(34, 197, 94, 0.28)');
+    beamGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.92)');
+    beamGrad.addColorStop(0.6, 'rgba(34, 197, 94, 0.28)');
+    beamGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+
+    ctx.fillStyle = beamGrad;
+    ctx.fillRect(0, y - 28, w, 56);
+
+    // Línea láser delgada brillante
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.shadowColor = '#22c55e';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+
+    // Etiqueta lateral del láser
+    ctx.font = '10px monospace';
+    ctx.fillStyle = '#22c55e';
+    ctx.textAlign = 'right';
+    ctx.shadowBlur = 0;
+    ctx.fillText('⚡ IA SCANNER ' + Math.round(state.scanBeamYNorm * 100) + '%', w - 12, y - 6);
+
+    ctx.restore();
+  }
+
+  /* ── 2. Retícula de Escaneo Biométrico Facial (Target Crosshair) ── */
+  function drawFaceBiometricReticle(ctx, x, y, radius, zone) {
+    ctx.save();
+    var color = zone === 'green' ? '#22c55e' : zone === 'amber' ? '#f59e0b' : zone === 'red' ? '#ef4444' : '#38bdf8';
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 12;
+
+    // Círculo central punteado rotatorio
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Mira cruzada central [+]
+    ctx.setLineDash([]);
+    ctx.lineWidth = 1.5;
+    var cross = 12;
+    ctx.beginPath();
+    ctx.moveTo(x - cross, y); ctx.lineTo(x + cross, y);
+    ctx.moveTo(x, y - cross); ctx.lineTo(x, y + cross);
+    ctx.stroke();
+
+    // 4 corchetes esquineros de encuadre facial [ ⌜ ⌝ ⌞ ⌟ ]
+    var br = radius * 1.15;
+    var bl = 14;
+    ctx.lineWidth = 2.5;
+
+    // Superior Izq
+    ctx.beginPath();
+    ctx.moveTo(x - br, y - br + bl); ctx.lineTo(x - br, y - br); ctx.lineTo(x - br + bl, y - br);
+    ctx.stroke();
+    // Superior Der
+    ctx.beginPath();
+    ctx.moveTo(x + br - bl, y - br); ctx.lineTo(x + br, y - br); ctx.lineTo(x + br, y - br + bl);
+    ctx.stroke();
+    // Inferior Izq
+    ctx.beginPath();
+    ctx.moveTo(x - br, y + br - bl); ctx.lineTo(x - br, y + br); ctx.lineTo(x - br + bl, y + br);
+    ctx.stroke();
+    // Inferior Der
+    ctx.beginPath();
+    ctx.moveTo(x + br - bl, y + br); ctx.lineTo(x + br, y + br); ctx.lineTo(x + br, y + br - bl);
+    ctx.stroke();
+
+    // Pastilla identificadora sobre el rostro
+    ctx.shadowBlur = 0;
+    var tagText = 'ROSTRO / ALUMNO 01 [' + state.visibilityPct + '%]';
+    ctx.font = 'bold 11px Inter, sans-serif';
+    var textW = ctx.measureText(tagText).width;
+    ctx.fillStyle = 'rgba(6, 11, 19, 0.82)';
+    ctx.fillRect(x - textW / 2 - 8, y - br - 22, textW + 16, 18);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x - textW / 2 - 8, y - br - 22, textW + 16, 18);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(tagText, x, y - br - 9);
+
+    ctx.restore();
+  }
+
+  /* ── 3. Bounding Box Tecnológico de Sujeto ── */
+  function drawPersonBoundingBox(ctx, minX, minY, maxX, maxY, zone) {
+    ctx.save();
+    var color = zone === 'green' ? 'rgba(34, 197, 94, 0.8)' : zone === 'amber' ? 'rgba(245, 158, 11, 0.8)' : 'rgba(239, 68, 68, 0.8)';
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 4]);
+    ctx.strokeRect(minX - 6, minY - 6, (maxX - minX) + 12, (maxY - minY) + 12);
+    ctx.setLineDash([]);
+
+    // Esquinas sólidas reforzadas
+    var cornerL = 16;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = color;
+
+    // Top Left
+    ctx.beginPath(); ctx.moveTo(minX - 6, minY - 6 + cornerL); ctx.lineTo(minX - 6, minY - 6); ctx.lineTo(minX - 6 + cornerL, minY - 6); ctx.stroke();
+    // Top Right
+    ctx.beginPath(); ctx.moveTo(maxX + 6 - cornerL, minY - 6); ctx.lineTo(maxX + 6, minY - 6); ctx.lineTo(maxX + 6, minY - 6 + cornerL); ctx.stroke();
+    // Bottom Left
+    ctx.beginPath(); ctx.moveTo(minX - 6, maxY + 6 - cornerL); ctx.lineTo(minX - 6, maxY + 6); ctx.lineTo(minX - 6 + cornerL, maxY + 6); ctx.stroke();
+    // Bottom Right
+    ctx.beginPath(); ctx.moveTo(maxX + 6 - cornerL, maxY + 6); ctx.lineTo(maxX + 6, maxY + 6); ctx.lineTo(maxX + 6, maxY + 6 - cornerL); ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /* ── 4. Rejilla y Corredor Seguro No Invasivo ── */
+  function drawCyberpunkGrid(ctx, w, h) {
+    ctx.save();
+
+    // Rejilla de perspectiva azulada
+    ctx.strokeStyle = 'rgba(30, 58, 95, 0.35)';
+    ctx.lineWidth = 1;
+    var step = 36;
+    for (var x = 0; x < w; x += step) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+    }
+    for (var y = 0; y < h; y += step) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    }
+
+    var cx = calib.centerX * w;
+    var hw = (calib.corridorWidth / 2) * w;
+
+    // Área segura suave sin obstruir el rostro
+    ctx.fillStyle = 'rgba(34, 197, 94, 0.05)';
+    ctx.fillRect(cx - hw, 0, hw * 2, h);
+
+    // Líneas laterales del corredor (estilizadas con guías de suelo)
+    ctx.strokeStyle = 'rgba(34, 197, 94, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(cx - hw, 0); ctx.lineTo(cx - hw, h);
+    ctx.moveTo(cx + hw, 0); ctx.lineTo(cx + hw, h);
+    ctx.stroke();
+
+    // Eje central punteado
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    ctx.moveTo(cx, 0); ctx.lineTo(cx, h);
+    ctx.stroke();
+
+    // Marcadores de suelo
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#22c55e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - hw - 8, h - 20); ctx.lineTo(cx - hw + 8, h - 20);
+    ctx.moveTo(cx + hw - 8, h - 20); ctx.lineTo(cx + hw + 8, h - 20);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /* ── 5. Esqueleto Biomecánico Adaptativo ── */
+  function drawCyberpunkSkeleton(ctx, lm, w, h, isUpperOnly) {
+    if (!lm) return;
+    ctx.save();
+
+    var connections = [
+      [11, 12], // hombros
+      [11, 13], [13, 15], // brazo izq
+      [12, 14], [14, 16]  // brazo der
+    ];
+
+    if (!isUpperOnly && lm[23] && lm[24]) {
+      connections.push([11, 23], [12, 24], [23, 24]);
+      if (lm[25] && lm[27]) connections.push([23, 25], [25, 27]);
+      if (lm[26] && lm[28]) connections.push([24, 26], [26, 28]);
+    }
+
+    ctx.strokeStyle = '#22c55e';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    ctx.shadowColor = '#22c55e';
+    ctx.shadowBlur = 10;
+
+    connections.forEach(function (pair) {
+      var p1 = lm[pair[0]];
+      var p2 = lm[pair[1]];
+      if (p1 && p2 && (p1.visibility || 0) > 0.25 && (p2.visibility || 0) > 0.25) {
+        ctx.beginPath();
+        ctx.moveTo(p1.x * w, p1.y * h);
+        ctx.lineTo(p2.x * w, p2.y * h);
+        ctx.stroke();
+      }
+    });
+
+    // Nodo del reactor central en el torso
+    if (lm[11] && lm[12]) {
+      var coreX = ((lm[11].x + lm[12].x) / 2) * w;
+      var coreY = (((lm[11].y + lm[12].y) / 2) + 0.10) * h;
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.5)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(coreX, coreY, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(coreX, coreY, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Nodos articulares bioluminiscentes
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = '#ffffff';
+    ctx.shadowBlur = 8;
+    [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28].forEach(function (idx) {
+      var p = lm[idx];
+      if (p && (p.visibility || 0) > 0.25) {
+        ctx.beginPath();
+        ctx.arc(p.x * w, p.y * h, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+
+    ctx.restore();
+  }
+
+  /* ── 6. Indicador de Pies / Suelo ── */
+  function drawFeetIndicator(ctx, x, y, zone) {
+    ctx.save();
+    var color = zone === 'green' ? '#22c55e' : zone === 'amber' ? '#f59e0b' : '#ef4444';
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.5;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 12;
+
+    ctx.beginPath(); ctx.arc(x, y, 14, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.arc(x, y, 22, 0, Math.PI * 2); ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  /* ── Diagnósticos HUD en la Pantalla ── */
+  function drawScannerDiagnosticsHUD(ctx, w, h) {
+    ctx.save();
+    ctx.font = '10px monospace';
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+    ctx.fillText('REC ● LIVE | 30 FPS', 14, h - 14);
+    ctx.textAlign = 'right';
+    ctx.fillText('MODO: ' + (state.isUpperBodyOnly ? 'FACIAL/TORSO' : 'CUERPO ENTERO'), w - 14, h - 14);
+    ctx.restore();
   }
 
   /* ── Evaluación de Desviación del Eje Central y Semáforo ── */
@@ -325,162 +651,6 @@
     }
 
     updateStatus(zone, label);
-  }
-
-  /* ── Renderizado del HUD Cyberpunk ── */
-  function drawCyberpunkGrid(ctx, w, h) {
-    ctx.save();
-
-    // 1. Cuadrícula base azulada
-    ctx.strokeStyle = 'rgba(30, 58, 95, 0.40)';
-    ctx.lineWidth = 1;
-    var step = 34;
-    for (var x = 0; x < w; x += step) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
-    }
-    for (var y = 0; y < h; y += step) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-
-    // 2. Corredor central delimitado
-    var cx = calib.centerX * w;
-    var hw = (calib.corridorWidth / 2) * w;
-
-    // Área segura verde translúcida
-    ctx.fillStyle = 'rgba(34, 197, 94, 0.09)';
-    ctx.fillRect(cx - hw, 0, hw * 2, h);
-
-    // Líneas laterales de seguridad verde brillante
-    ctx.strokeStyle = '#22c55e';
-    ctx.lineWidth = 2.5;
-    ctx.shadowColor = '#22c55e';
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    ctx.moveTo(cx - hw, 0);
-    ctx.lineTo(cx - hw, h);
-    ctx.moveTo(cx + hw, 0);
-    ctx.lineTo(cx + hw, h);
-    ctx.stroke();
-
-    // Línea guía central punteada
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([8, 8]);
-    ctx.beginPath();
-    ctx.moveTo(cx, 0);
-    ctx.lineTo(cx, h);
-    ctx.stroke();
-
-    // Marco exterior con esquinas punteadas
-    ctx.strokeStyle = 'rgba(74, 222, 128, 0.50)';
-    ctx.setLineDash([6, 6]);
-    ctx.strokeRect(cx - hw - 8, h * 0.12, hw * 2 + 16, h * 0.78);
-
-    ctx.restore();
-  }
-
-  /* ── Dibujo del Esqueleto con Articulaciones Luminiscentes ── */
-  function drawCyberpunkSkeleton(ctx, lm, w, h) {
-    if (!lm) return;
-    ctx.save();
-
-    var connections = [
-      [11, 12], // hombros
-      [11, 23], [12, 24], // torso
-      [23, 24], // caderas
-      [11, 13], [13, 15], // brazo izq
-      [12, 14], [14, 16], // brazo der
-      [23, 25], [25, 27], // pierna izq
-      [24, 26], [26, 28]  // pierna der
-    ];
-
-    ctx.strokeStyle = '#22c55e';
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.shadowColor = '#22c55e';
-    ctx.shadowBlur = 12;
-
-    connections.forEach(function (pair) {
-      var p1 = lm[pair[0]];
-      var p2 = lm[pair[1]];
-      if (p1 && p2 && (p1.visibility || 0) > 0.25 && (p2.visibility || 0) > 0.25) {
-        ctx.beginPath();
-        ctx.moveTo(p1.x * w, p1.y * h);
-        ctx.lineTo(p2.x * w, p2.y * h);
-        ctx.stroke();
-      }
-    });
-
-    // Cabeza estilizada
-    var headPoint = lm[0] || (lm[11] && lm[12] && { x: (lm[11].x + lm[12].x) / 2, y: Math.max(0.05, (lm[11].y + lm[12].y) / 2 - 0.12) });
-    if (headPoint) {
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.40)';
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.5;
-      ctx.shadowColor = '#38bdf8';
-      ctx.shadowBlur = 10;
-      ctx.beginPath();
-      ctx.arc(headPoint.x * w, headPoint.y * h, 22, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    // Nodos articulares blancos luminiscentes
-    ctx.fillStyle = '#ffffff';
-    ctx.shadowColor = '#ffffff';
-    ctx.shadowBlur = 9;
-    [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28].forEach(function (idx) {
-      var p = lm[idx];
-      if (p && (p.visibility || 0) > 0.25) {
-        ctx.beginPath();
-        ctx.arc(p.x * w, p.y * h, 5.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    });
-
-    ctx.restore();
-  }
-
-  /* ── Indicador Radar de Pies / Suelo ── */
-  function drawFeetIndicator(ctx, x, y, zone) {
-    ctx.save();
-    var color = zone === 'green' ? '#22c55e' : zone === 'amber' ? '#f59e0b' : '#ef4444';
-
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 3;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 14;
-
-    // Anillo exterior
-    ctx.beginPath();
-    ctx.arc(x, y, 14, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Ondulación de radar
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.arc(x, y, 22, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Centro brillante
-    ctx.fillStyle = '#ffffff';
-    ctx.shadowColor = '#ffffff';
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    ctx.arc(x, y, 5, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
   }
 
   /* ── Actualización de Interfaz y Semáforo Superior ── */
@@ -513,11 +683,10 @@
     if (elPeo) elPeo.textContent = state.peopleCount;
   }
 
-  /* ── Acumulación del Mapa de Calor 2D ── */
-  function accumulateHeat(normX, normY) {
+  /* ── Acumulación Térmica Focalizada (Rostro, Torso, Extremidades) ── */
+  function accumulateHeatArea(normX, normY, rad, intensity) {
     var c = Math.max(0, Math.min(HEAT_COLS - 1, Math.floor(normX * HEAT_COLS)));
     var r = Math.max(0, Math.min(HEAT_ROWS - 1, Math.floor(normY * HEAT_ROWS)));
-    var rad = 4;
 
     for (var dr = -rad; dr <= rad; dr++) {
       for (var dc = -rad; dc <= rad; dc++) {
@@ -527,8 +696,8 @@
           var dist = Math.sqrt(dr * dr + dc * dc);
           if (dist <= rad) {
             var idx = nr * HEAT_COLS + nc;
-            var add = (1.0 - dist / rad) * 0.12;
-            heatGrid[idx] += add;
+            var add = (1.0 - dist / rad) * intensity;
+            heatGrid[idx] = Math.min(10.0, heatGrid[idx] + add);
             if (heatGrid[idx] > heatMax) heatMax = heatGrid[idx];
           }
         }
@@ -536,7 +705,7 @@
     }
   }
 
-  /* ── Renderizado Táctico del Mapa de Calor 2D (Pestaña Calor) ── */
+  /* ── Renderizado del Mapa de Calor 2D Completo (Pestaña Calor) ── */
   function renderHeatmap() {
     var canvas = document.getElementById('sv-heat-canvas');
     if (!canvas) return;
@@ -553,105 +722,116 @@
     var w = canvas.width || 480;
     var h = canvas.height || 600;
 
-    // 1. Fondo táctico oscuro
+    // 1. Fondo táctico
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#060b13';
     ctx.fillRect(0, 0, w, h);
 
-    // 2. Rejilla de perspectiva del suelo
+    // 2. Rejilla radar de perspectiva
     ctx.save();
-    ctx.strokeStyle = 'rgba(30, 58, 95, 0.45)';
+    ctx.strokeStyle = 'rgba(30, 58, 95, 0.40)';
     ctx.lineWidth = 1;
-    for (var gy = 0; gy < h; gy += 36) {
-      ctx.beginPath();
-      ctx.moveTo(0, gy);
-      ctx.lineTo(w, gy);
-      ctx.stroke();
+    for (var gy = 0; gy < h; gy += 34) {
+      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
     }
-    for (var gx = 0; gx < w; gx += 40) {
-      ctx.beginPath();
-      ctx.moveTo(gx, 0);
-      ctx.lineTo(gx, h);
-      ctx.stroke();
+    for (var gx = 0; gx < w; gx += 38) {
+      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
     }
 
-    // 3. Guías de zona segura del corredor
+    // 3. Delimitación del carril seguro
     var cx = calib.centerX * w;
     var hw = (calib.corridorWidth / 2) * w;
-
     ctx.fillStyle = 'rgba(34, 197, 94, 0.05)';
     ctx.fillRect(cx - hw, 0, hw * 2, h);
-
-    ctx.strokeStyle = 'rgba(34, 197, 94, 0.45)';
+    ctx.strokeStyle = 'rgba(34, 197, 94, 0.40)';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([4, 4]);
     ctx.strokeRect(cx - hw, 10, hw * 2, h - 20);
     ctx.setLineDash([]);
     ctx.restore();
 
-    // 4. Dibujar celdas de calor térmico interpolado
+    // 4. Dibujar celdas térmicas acumuladas
     var cellW = w / HEAT_COLS;
     var cellH = h / HEAT_ROWS;
-
-    var maxNorm = Math.max(0.5, heatMax);
-    var hasHeat = false;
+    var maxNorm = Math.max(0.4, heatMax);
 
     for (var r = 0; r < HEAT_ROWS; r++) {
       for (var c = 0; c < HEAT_COLS; c++) {
         var val = heatGrid[r * HEAT_COLS + c];
         if (val > 0.02) {
-          hasHeat = true;
           var normVal = Math.min(1.0, val / maxNorm);
           ctx.fillStyle = getThermalColor(normVal);
           ctx.beginPath();
-          ctx.arc((c + 0.5) * cellW, (r + 0.5) * cellH, cellW * 1.5, 0, Math.PI * 2);
+          ctx.arc((c + 0.5) * cellW, (r + 0.5) * cellH, cellW * 1.6, 0, Math.PI * 2);
           ctx.fill();
         }
       }
     }
 
-    // 5. Si la cámara está activa pero aún no hay acumulación densa, dibujar indicador de presencia
-    if (state.isRunning) {
-      var liveX = state.activeFootX * w;
-      var liveY = state.activeFootY * h;
-      var grad = ctx.createRadialGradient(liveX, liveY, 4, liveX, liveY, 45);
-      grad.addColorStop(0, 'rgba(239, 68, 68, 0.85)');
-      grad.addColorStop(0.35, 'rgba(245, 158, 11, 0.55)');
-      grad.addColorStop(0.7, 'rgba(34, 197, 94, 0.30)');
-      grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
-
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(liveX, liveY, 45, 0, Math.PI * 2);
-      ctx.fill();
+    // 5. Firma térmica viva del rostro y cuerpo del estudiante en cámara
+    if (state.isRunning && state.peopleCount > 0) {
+      drawLiveThermalSilhouette(ctx, w, h);
     }
 
-    // 6. Barra de escala térmica inferior
+    // 6. Barra de escala térmica
     renderThermalScale(ctx, w, h);
   }
 
+  /* Firma térmica viva de la cara y torso (Estilo FLIR / Visión Térmica) */
+  function drawLiveThermalSilhouette(ctx, w, h) {
+    ctx.save();
+    var hx = state.activeHeadX * w;
+    var hy = state.activeHeadY * h;
+
+    // Núcleo caliente del rostro (Rojo / Naranja intenso)
+    var faceGrad = ctx.createRadialGradient(hx, hy, 6, hx, hy, 55);
+    faceGrad.addColorStop(0, 'rgba(239, 68, 68, 0.88)');
+    faceGrad.addColorStop(0.35, 'rgba(245, 158, 11, 0.65)');
+    faceGrad.addColorStop(0.7, 'rgba(34, 197, 94, 0.35)');
+    faceGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+
+    ctx.fillStyle = faceGrad;
+    ctx.beginPath();
+    ctx.arc(hx, hy, 55, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Calor del torso y hombros
+    var torsoY = hy + 60;
+    var torsoGrad = ctx.createRadialGradient(hx, torsoY, 12, hx, torsoY, 80);
+    torsoGrad.addColorStop(0, 'rgba(245, 158, 11, 0.70)');
+    torsoGrad.addColorStop(0.5, 'rgba(34, 197, 94, 0.40)');
+    torsoGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+
+    ctx.fillStyle = torsoGrad;
+    ctx.beginPath();
+    ctx.arc(hx, torsoY, 80, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Etiqueta HUD de firma térmica
+    ctx.font = '10px monospace';
+    ctx.fillStyle = '#ef4444';
+    ctx.fillText('🔥 FIRMA TÉRMICA ACTIVA', hx - 60, hy - 40);
+
+    ctx.restore();
+  }
+
   function getThermalColor(v) {
-    var r = 0, g = 0, b = 0, a = 0.35 + v * 0.55;
+    var r = 0, g = 0, b = 0, a = 0.35 + v * 0.58;
     if (v < 0.20) {
-      // Azul a Cian
       b = 255;
-      g = Math.round((v / 0.20) * 200);
+      g = Math.round((v / 0.20) * 210);
     } else if (v < 0.45) {
-      // Cian a Verde
       g = 255;
       b = Math.round(255 * (1 - (v - 0.20) / 0.25));
     } else if (v < 0.70) {
-      // Verde a Amarillo
       r = Math.round(255 * ((v - 0.45) / 0.25));
       g = 255;
     } else if (v < 0.90) {
-      // Amarillo a Naranja
       r = 255;
-      g = Math.round(255 * (1 - ((v - 0.70) / 0.20) * 0.5));
+      g = Math.round(255 * (1 - ((v - 0.70) / 0.20) * 0.6));
     } else {
-      // Naranja a Rojo Intenso
       r = 255;
-      g = Math.round(128 * (1 - (v - 0.90) / 0.10));
+      g = Math.round(110 * (1 - (v - 0.90) / 0.10));
     }
     return 'rgba(' + r + ',' + g + ',' + b + ',' + a.toFixed(2) + ')';
   }
@@ -696,7 +876,7 @@
     }
   }
 
-  /* ── Ciclo Principal de la Cámara ── */
+  /* ── Ciclo de Control de la Cámara ── */
   function startCamera() {
     var video = document.getElementById('sv-scanner-video');
     var promptEl = document.getElementById('sv-scanner-prompt');
@@ -733,14 +913,13 @@
           btn.className = 'sv-btn-control btn-danger-custom';
         }
 
-        // Asegurar inicio de reproducción en móviles
         var playPromise = video.play();
         if (playPromise && playPromise.catch) {
           playPromise.catch(function () {});
         }
 
         var lastFrameTime = 0;
-        var TARGET_INTERVAL = 45; // ~22 FPS óptimos para evitar saturación de CPU móvil
+        var TARGET_INTERVAL = 42; // ~24 FPS fluido y eficiente
 
         function frameLoop(now) {
           if (!state.isRunning) return;
@@ -752,7 +931,6 @@
               state.isInferring = true;
               poseInstance.send({ image: video })
                 .catch(function () {
-                  // Si MediaPipe falla en este frame, usar analizador óptico
                   var canvas = document.getElementById('sv-scanner-canvas');
                   if (canvas) {
                     syncCanvasDimensions(canvas, video);
@@ -784,7 +962,6 @@
           requestAnimationFrame(frameLoop);
         }, { once: true });
 
-        // También iniciar de inmediato si el video ya cargó datos
         if (video.readyState >= 2) {
           requestAnimationFrame(frameLoop);
         }
@@ -858,13 +1035,12 @@
     }
   }
 
-  // Refresco periódico del mapa de calor
   setInterval(function () {
     var viewHeat = document.getElementById('sv-view-heat');
     if (viewHeat && viewHeat.style.display !== 'none') {
       renderHeatmap();
     }
-  }, 350);
+  }, 300);
 
   function bindUI() {
     document.querySelectorAll('.sv-pill-btn').forEach(function (b) {
