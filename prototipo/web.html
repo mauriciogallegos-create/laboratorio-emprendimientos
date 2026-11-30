@@ -483,7 +483,16 @@ body.vs-authed #vs-login { display:none; }
                   <span id="sv-status-label" class="sv-traffic-status-text">PERSONA NO DETECTADA</span>
                 </div>
 
-                <div class="sv-zone-label">ZONA 01</div>
+                <div class="sv-zone-label">ZONA 01 · ACCESO INSTITUCIONAL</div>
+
+                <!-- Notificación Toast Flotante en Escaneo -->
+                <div id="sv-scan-toast" class="sv-toast-notification">
+                  <div class="sv-toast-icon" id="sv-scan-toast-icon">✅</div>
+                  <div class="sv-toast-content">
+                    <div class="sv-toast-title" id="sv-scan-toast-title">Dentro del Rango</div>
+                    <div class="sv-toast-desc" id="sv-scan-toast-desc">Ingreso seguro por carril peatonal escolar</div>
+                  </div>
+                </div>
 
                 <!-- Prompt inicial antes de encender -->
                 <div id="sv-scanner-prompt" class="sv-start-prompt">
@@ -494,13 +503,30 @@ body.vs-authed #vs-login { display:none; }
               </div>
             </div>
 
-            <!-- VISTA 2: Mapa de Calor Real -->
+            <!-- VISTA 2: Mapa de Calor Real (Protección de Menores / Mismo Monitoreo) -->
             <div id="sv-view-heat" class="sv-panel-view">
               <div class="sv-display-frame">
                 <canvas id="sv-heat-canvas" class="sv-render-canvas" width="480" height="600"></canvas>
+                
+                <!-- Barra Superior del HUD en Mapa de Calor (Sincronizado) -->
                 <div class="sv-viewport-hud-top">
-                  <span style="font-size:11px; font-weight:800; color:#38bdf8;">MAPA DE CALOR 2D</span>
-                  <span style="font-size:11px; color:#94a3b8;">Concentración</span>
+                  <div class="sv-traffic-dots">
+                    <span class="sv-tdot green" id="sv-heat-dot-green"></span>
+                    <span class="sv-tdot amber" id="sv-heat-dot-amber"></span>
+                    <span class="sv-tdot red" id="sv-heat-dot-red"></span>
+                  </div>
+                  <span id="sv-heat-status-label" class="sv-traffic-status-text">PERSONA NO DETECTADA</span>
+                </div>
+
+                <div class="sv-zone-label">MAPA TÉRMICO 2D · PRIVACIDAD ESTUDIANTIL</div>
+
+                <!-- Notificación Toast Flotante en Mapa de Calor -->
+                <div id="sv-heat-toast" class="sv-toast-notification">
+                  <div class="sv-toast-icon" id="sv-heat-toast-icon">✅</div>
+                  <div class="sv-toast-content">
+                    <div class="sv-toast-title" id="sv-heat-toast-title">Dentro del Rango</div>
+                    <div class="sv-toast-desc" id="sv-heat-toast-desc">Ingreso seguro por carril peatonal escolar</div>
+                  </div>
                 </div>
               </div>
             </div>
